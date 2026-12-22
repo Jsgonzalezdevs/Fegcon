@@ -1,0 +1,1 @@
+import{H as e,z as t}from"./index-BfekNvsT.js";function n(n,r=t()){return e(r)?`#demo-document`:n}export{n as t};

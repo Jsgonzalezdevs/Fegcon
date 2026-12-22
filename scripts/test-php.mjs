@@ -137,7 +137,7 @@ try {
   install(join(published, "release/public"));
   const webPort = await freePort();
   origin = `http://127.0.0.1:${webPort}`;
-  const php = spawn("php", ["-d", "display_errors=0", "-d", "log_errors=1", "-d", "error_reporting=E_ALL", "-d", `opcache.revalidate_freq=${process.env.OPCACHE_FREQ ?? 0}`, "-d", "upload_max_filesize=20M", "-d", "post_max_size=25M", "-S", `127.0.0.1:${webPort}`, "-t", site], { stdio: ["ignore", "ignore", "pipe"] });
+  const php = spawn("php", ["-d", "display_errors=0", "-d", "log_errors=1", "-d", "error_reporting=E_ALL", "-d", `opcache.revalidate_freq=${process.env.OPCACHE_FREQ ?? 0}`, "-d", `session.save_path=${base}`, "-d", "upload_max_filesize=20M", "-d", "post_max_size=25M", "-S", `127.0.0.1:${webPort}`, "-t", site], { stdio: ["ignore", "ignore", "pipe"] });
   php.stderr.on("data", (chunk) => (phpLog += chunk));
   children.push(php);
   await until(async () => (await fetch(`${origin}/setup.php`)).ok, "PHP");

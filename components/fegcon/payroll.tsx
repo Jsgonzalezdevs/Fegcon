@@ -110,7 +110,13 @@ export function PayrollCollectionsScreen({
   }, []);
   const loadItems = useCallback(async (collection: ApiJson) => {
     setSelected(collection);
-    setItems([]);
+    // Al recargar la misma relación se conservan las filas, para no perder los
+    // recaudos escritos en otras filas que aún no se han guardado.
+    setItems((current) =>
+      Number(current[0]?.payroll_collection_id) === Number(collection.id)
+        ? current
+        : [],
+    );
     setError("");
     try {
       const response = await apiFetch(
@@ -589,7 +595,7 @@ export function PayrollCollectionsScreen({
                     <TableCell>
                       {selected.status === "recibido" && canManage ? (
                         <Input
-                          aria-label={`Valor recaudado para ${item.first_name} ${item.last_name}`}
+                          aria-label={`Valor recaudado para ${item.first_name} ${item.last_name}: ${String(item.charge_type).replaceAll("_", " ")} · ${item.reference}`}
                           name="collected"
                           type="number"
                           min="0"
@@ -627,10 +633,13 @@ export function PayrollCollectionsScreen({
                           <Button
                             variant="outline"
                             disabled={busy}
-                            onClick={() => {
-                              const input =
-                                document.querySelector<HTMLInputElement>(
-                                  `[aria-label="Valor recaudado para ${item.first_name} ${item.last_name}"]`,
+                            onClick={(event) => {
+                              // Una persona puede tener varios conceptos: se lee
+                              // siempre la casilla de esta misma fila.
+                              const input = event.currentTarget
+                                .closest("tr")
+                                ?.querySelector<HTMLInputElement>(
+                                  'input[name="collected"]',
                                 );
                               if (input)
                                 void send(
