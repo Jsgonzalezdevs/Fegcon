@@ -324,6 +324,10 @@ if ($action === 'credit-applications' && $method === 'PATCH') {
         try{credit_terms($v);if(array_key_exists('disbursement_account_number',$v))credit_disbursement_account($v);queue_operator_change($db,$user,'credit_terms','Actualizar forma de pago y prioridad #'.$id,$v);$db->beginTransaction();$result=apply_approved_change($db,$user['id'],$user['id'],'credit_terms',$v);$db->commit();json_response(['ok'=>true]);}
         catch(Throwable $error){if($db->inTransaction())$db->rollBack();json_response(['error'=>$error instanceof RuntimeException?$error->getMessage():'No fue posible guardar.'],422);}
     }
+    if(($v['operation']??'')==='formats') {
+        try{credit_form_data($db,$v);queue_operator_change($db,$user,'credit_form_data','Actualizar costos y codeudores del crédito #'.$id,$v);$db->beginTransaction();$result=apply_approved_change($db,$user['id'],$user['id'],'credit_form_data',$v);$db->commit();json_response(['ok'=>true]);}
+        catch(Throwable $error){if($db->inTransaction())$db->rollBack();json_response(['error'=>$error instanceof RuntimeException?$error->getMessage():'No fue posible guardar.'],422);}
+    }
     if(!$id||!in_array($status,['aprobada','rechazada','desembolsada'],true))json_response(['error'=>'Decisión inválida.'],422);
     if($status==='desembolsada'){
         if(!valid_iso_date(clean($v['disbursed_on']??''))||!valid_iso_date(clean($v['first_due_date']??''))||clean($v['first_due_date'])<=clean($v['disbursed_on']))json_response(['error'=>'Indica la fecha real del desembolso y una primera cuota posterior.'],422);
@@ -611,7 +615,7 @@ if ($action === 'promissory-documents' && $method === 'DELETE') {
 }
 
 if ($action === 'promissory-document-file' && $method === 'GET') {
-    $current=require_user();$id=(int)($_GET['id']??0);$q=$db->prepare('SELECT original_name,storage_key,mime_type,status FROM promissory_documents WHERE id=?');$q->execute([$id]);$document=$q->fetch();if(!$document||!in_array($document['status'],['custodiado','pendiente','rechazado'],true))json_response(['error'=>'El documento no está disponible.'],404);if($document['status']!=='custodiado'&&$current['role']!=='superadmin')json_response(['error'=>'No tienes permiso para abrir este documento.'],403);
+    $current=require_user();$id=(int)($_GET['id']??0);$q=$db->prepare('SELECT label,original_name,storage_key,mime_type,status FROM promissory_documents WHERE id=?');$q->execute([$id]);$document=$q->fetch();if(!$document||!in_array($document['status'],['custodiado','pendiente','rechazado'],true))json_response(['error'=>'El documento no está disponible.'],404);if($document['status']!=='custodiado'&&$current['role']!=='superadmin')json_response(['error'=>'No tienes permiso para abrir este documento.'],403);if(sensitive_promissory_label((string)$document['label'])&&$current['role']!=='superadmin')json_response(['error'=>'Este archivo contiene datos de salud. Solo el Superadmin puede descargarlo.'],403);
     try{$path=private_document_path($document['storage_key']);}catch(Throwable $error){json_response(['error'=>'Archivo privado no válido.'],404);}if(!is_file($path))json_response(['error'=>'El archivo no se encuentra en la carpeta privada.'],404);
     $fallback=preg_replace('/[^A-Za-z0-9._-]/','_',basename($document['original_name']));header('Content-Type: '.$document['mime_type']);header('Content-Length: '.filesize($path));header('Content-Disposition: attachment; filename="'.$fallback.'"; filename*=UTF-8\'\''.rawurlencode($document['original_name']));header('X-Content-Type-Options: nosniff');header('Cache-Control: no-store, private');readfile($path);exit;
 }

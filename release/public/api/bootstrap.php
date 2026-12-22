@@ -156,6 +156,15 @@ function db(): PDO {
     }
     $pdo->exec("INSERT INTO admin_migrations(migration_key) VALUES('associate_profile_v1')");
     }
+    // Formatos de crédito FEGCON: frecuencia de descuento, costos que se restan del desembolso y codeudores.
+    if (!$pdo->query("SELECT migration_key FROM admin_migrations WHERE migration_key='credit_form_data_v1'")->fetchColumn()) {
+        $columnCheck=$pdo->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?');
+        foreach (['payment_frequency' => 'VARCHAR(10) NULL', 'guarantee_fee' => 'DECIMAL(14,2) NULL', 'bureau_fee' => 'DECIMAL(14,2) NULL', 'cosigners_json' => 'LONGTEXT NULL'] as $column => $definition) {
+            $columnCheck->execute(['credit_applications',$column]);
+            if (!(int)$columnCheck->fetchColumn()) $pdo->exec('ALTER TABLE credit_applications ADD COLUMN '.$column.' '.$definition);
+        }
+        $pdo->exec("INSERT INTO admin_migrations(migration_key) VALUES('credit_form_data_v1')");
+    }
     return $pdo;
 }
 
@@ -619,6 +628,10 @@ function apply_approved_change(PDO $db, int $requesterId, int $reviewerId, strin
             $q=$db->prepare('UPDATE credit_applications SET payment_method=?,priority=? WHERE id=?');$q->execute([$terms['payment_method'],$terms['priority'],$id]);
             if(array_key_exists('disbursement_account_number',$v)){$account=credit_disbursement_account($v);$q=$db->prepare('UPDATE credit_applications SET disbursement_bank=?,disbursement_account_type=?,disbursement_account_number=?,disbursement_holder_name=?,disbursement_holder_document=? WHERE id=?');$q->execute([...array_values($account),$id]);}
             audit($db,$reviewerId,'credito',$id,'actualizar','Forma de pago y prioridad');return ['id'=>$id];
+        case 'credit_form_data':
+            $id=(int)($v['id']??0);$data=credit_form_data($db,$v);
+            $q=$db->prepare('UPDATE credit_applications SET payment_frequency=?,guarantee_fee=?,bureau_fee=?,cosigners_json=? WHERE id=?');$q->execute([$data['payment_frequency'],$data['guarantee_fee'],$data['bureau_fee'],$data['cosigners_json'],$id]);
+            audit($db,$reviewerId,'credito',$id,'actualizar','Costos y codeudores');return ['id'=>$id];
         case 'company_create':
             $c=company_fields($v);$q=$db->prepare('INSERT INTO companies(name,tax_id,contact_name,contact_email,address,city,phone,legal_rep_name,legal_rep_document) VALUES(?,?,?,?,?,?,?,?,?)');$q->execute(array_values($c));$id=(int)$db->lastInsertId();audit($db,$reviewerId,'empresa',$id,'crear_aprobado',$c['name']);return ['entity'=>'empresa','id'=>$id];
         case 'company_update':
@@ -750,6 +763,41 @@ function history_rows(PDO $db, string $selectSql, string $alias, string $orderSq
     $statement = $db->prepare($sql);
     $statement->execute($params);
     return $statement->fetchAll();
+}
+
+/** Archivos con declaración de salud (Ley 1581 de 2012, art. 5). Mismos nombres que lib/promissory-documents.ts. */
+function sensitive_promissory_label(string $label): bool {
+    return in_array($label, ['Solicitud individual de seguro de vida grupo (AXA Colpatria)', 'Expediente completo (todos los formatos en un archivo)'], true);
+}
+
+/** Frecuencia, costos y codeudores que piden los formatos. Mismas reglas que lib/credit-form-data.ts. */
+function credit_form_data(PDO $db, array $v): array {
+    $q = $db->prepare('SELECT c.requested_amount,a.document_number FROM credit_applications c JOIN associates a ON a.id=c.associate_id WHERE c.id=?');
+    $q->execute([(int)($v['id'] ?? 0)]); $credit = $q->fetch();
+    if (!$credit) throw new RuntimeException('El crédito no existe.');
+    $frequency = clean($v['payment_frequency'] ?? '');
+    if (!in_array($frequency, ['', 'mensual', 'quincenal'], true)) throw new RuntimeException('Selecciona una frecuencia de descuento válida.');
+    $fees = [];
+    foreach (['guarantee_fee' => 'la garantía FRG', 'bureau_fee' => 'Datacrédito'] as $key => $label) {
+        $raw = $v[$key] ?? null;
+        if ($raw === null || (is_string($raw) && trim($raw) === '')) { $fees[$key] = null; continue; }
+        if (!is_numeric($raw) || !is_finite((float)$raw) || (float)$raw < 0) throw new RuntimeException('El valor de ' . $label . ' debe ser cero o positivo.');
+        $fees[$key] = round((float)$raw, 2);
+    }
+    if ((float)$fees['guarantee_fee'] + (float)$fees['bureau_fee'] >= (float)$credit['requested_amount']) throw new RuntimeException('Los costos no pueden igualar ni superar el valor del crédito.');
+    $cosigners = []; $seen = [normalize_document_number((string)$credit['document_number'])];
+    foreach (is_array($v['cosigners'] ?? null) ? $v['cosigners'] : [] as $entry) {
+        if (!is_array($entry)) continue;
+        $person = [];
+        foreach (['name' => 160, 'document' => 50, 'phone' => 50, 'address' => 255, 'company' => 190, 'email' => 190] as $key => $max) $person[$key] = profile_text($entry[$key] ?? '', $max);
+        if (implode('', $person) === '') continue;
+        if ($person['name'] === '' || $person['document'] === '' || $person['phone'] === '' || $person['address'] === '') throw new RuntimeException('Completa nombre, cédula, teléfono y dirección de cada codeudor.');
+        $documentKey = normalize_document_number($person['document']);
+        if (in_array($documentKey, $seen, true)) throw new RuntimeException('El codeudor debe ser una persona distinta del asociado y del otro codeudor.');
+        $seen[] = $documentKey; $cosigners[] = $person;
+    }
+    if (count($cosigners) > 2) throw new RuntimeException('El pagaré admite máximo dos codeudores.');
+    return ['payment_frequency' => $frequency ?: null, 'guarantee_fee' => $fees['guarantee_fee'], 'bureau_fee' => $fees['bureau_fee'], 'cosigners_json' => $cosigners ? json_encode($cosigners, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : null];
 }
 
 function credit_terms(array $v): array {

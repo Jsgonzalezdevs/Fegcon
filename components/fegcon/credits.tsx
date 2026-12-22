@@ -363,6 +363,11 @@ export function CreditScreen({
       setLoading(false);
     }
   }, []);
+  // Recargar desmonta el detalle: el aviso se muestra en la pantalla para no perderlo.
+  const reloadWithNotice = async (message: string) => {
+    setNotice(message);
+    await load();
+  };
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void load();
@@ -896,8 +901,8 @@ export function CreditScreen({
                           <div className="credit-record-detail">
                             <div className="credit-record-actions">
                               <h3>Gestión de la solicitud #{row.id}</h3>
-                              <CreditTerms application={row} csrf={csrf} onChange={load} />
-                              <CreditFormData application={row} csrf={csrf} onChange={load} />
+                              <CreditTerms application={row} csrf={csrf} onChange={reloadWithNotice} />
+                              <CreditFormData application={row} csrf={csrf} onChange={reloadWithNotice} />
                           {row.status === "en_revision" &&
                           role === "superadmin" ? (
                             <>
@@ -1042,7 +1047,7 @@ export function CreditScreen({
   );
 }
 
-function CreditTerms({ application, csrf, onChange }: { application: ApiJson; csrf: string; onChange: () => Promise<void> }) {
+function CreditTerms({ application, csrf, onChange }: { application: ApiJson; csrf: string; onChange: (message: string) => Promise<void> }) {
   const manage = useCapability("credits");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1056,7 +1061,7 @@ function CreditTerms({ application, csrf, onChange }: { application: ApiJson; cs
       const response = await apiFetch("/api/?action=credit-applications", { method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify({ ...values, id: application.id, operation: "terms" }) });
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "No fue posible guardar.");
-      setMessage(data.pending_approval ? "Cambio enviado a revisión." : "Datos actualizados."); setEditing(false); await onChange();
+      setEditing(false); await onChange(data.pending_approval ? "Cambio enviado a revisión." : "Datos actualizados.");
     } catch (reason) { setMessage(reason instanceof Error ? reason.message : "No fue posible guardar."); }
     finally { setBusy(false); }
   }

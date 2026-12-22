@@ -1104,7 +1104,10 @@ export type ApprovalDecision = {
   decision: "aprobada" | "rechazada";
 };
 
-export const approvalOperationNames: Record<string, string> = {
+export /** Campos internos o secretos que no se muestran al revisar una solicitud. */
+const hiddenApprovalFields = ["password", "password_hash", "documents_received", "operation"];
+
+const approvalOperationNames: Record<string, string> = {
   credit_terms: "Forma de pago y prioridad de crédito",
   credit_form_data: "Costos y codeudores de crédito",
   associate_charge_create: "Cobro individual",
@@ -1333,7 +1336,7 @@ export function ApprovalRequestsPanel({
   const filteredRows =
     filter === "todos" ? rows : rows.filter((row) => row.status === filter);
   const payloadEntries = Object.entries(decision?.request.payload || {}).filter(
-    ([key]) => !["password", "password_hash", "documents_received"].includes(key),
+    ([key]) => !hiddenApprovalFields.includes(key),
   );
 
   return (
@@ -1407,7 +1410,7 @@ export function ApprovalRequestsPanel({
                       {Object.entries(row.payload)
                         .filter(
                           ([key]) =>
-                            !["password", "password_hash", "documents_received"].includes(key),
+                            !hiddenApprovalFields.includes(key),
                         )
                         .map(([key, value]) => (
                           <div key={key}>

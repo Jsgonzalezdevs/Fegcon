@@ -1,0 +1,1 @@
+import{H as e,z as t}from"./index-Dk6L2Svs.js";function n(n,r=t()){return e(r)?`#demo-document`:n}export{n as t};

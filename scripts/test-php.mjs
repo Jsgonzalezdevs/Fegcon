@@ -1,9 +1,11 @@
 /**
  * Prueba el backend PHP con una base MariaDB temporal y datos ficticios.
- * Instala release/ (lo último publicado), registra operación y luego actualiza
- * a cpanel/, igual que en el hosting. No toca ninguna base real.
+ * Instala la versión publicada, registra operación y luego actualiza al paquete
+ * release/, igual que en el hosting. No toca ninguna base real.
  *
  * Requiere: brew install php mariadb.  Uso: npm run test:php
+ * Con --abrir deja el sitio local encendido para revisar las pantallas; la
+ * contraseña de las cuentas ficticias se toma de FEGCON_TEST_PASSWORD.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -19,6 +21,9 @@ import {
   sensitivePromissoryLabels,
 } from "../lib/promissory-documents.ts";
 
+/** Commit cuyo release/ está hoy en el hosting. Actualízalo al publicar. */
+const publishedRef = "1d20f9c";
+const keepOpen = process.argv.includes("--abrir");
 const root = join(import.meta.dirname, "..");
 const base = mkdtempSync(join(tmpdir(), "fegcon-php-"));
 const site = join(base, "home/public_html/admin");
@@ -60,10 +65,8 @@ async function check(name, run) {
 }
 
 const install = (from) => {
-  for (const entry of ["api", "setup.php"]) {
-    rmSync(join(site, entry), { recursive: true, force: true });
-    cpSync(join(root, from, entry), join(site, entry), { recursive: true });
-  }
+  rmSync(join(site, "api"), { recursive: true, force: true });
+  cpSync(from, site, { recursive: true });
 };
 
 let origin;
@@ -126,7 +129,12 @@ try {
   const dbPassword = secret();
   sql(`CREATE DATABASE fegcon CHARACTER SET utf8mb4; CREATE USER 'fegcon'@'127.0.0.1' IDENTIFIED BY '${dbPassword}'; GRANT ALL ON fegcon.* TO 'fegcon'@'127.0.0.1'`, "mysql");
 
-  install("release/public");
+  const published = join(base, "publicada");
+  mkdirSync(published);
+  execFileSync("tar", ["-x", "-C", published], {
+    input: execFileSync("git", ["archive", publishedRef, "release/public"], { cwd: root, maxBuffer: 256 * 1024 * 1024 }),
+  });
+  install(join(published, "release/public"));
   const webPort = await freePort();
   origin = `http://127.0.0.1:${webPort}`;
   const php = spawn("php", ["-d", "display_errors=0", "-d", "log_errors=1", "-d", "error_reporting=E_ALL", "-d", `opcache.revalidate_freq=${process.env.OPCACHE_FREQ ?? 0}`, "-d", "upload_max_filesize=20M", "-d", "post_max_size=25M", "-S", `127.0.0.1:${webPort}`, "-t", site], { stdio: ["ignore", "ignore", "pipe"] });
@@ -136,8 +144,9 @@ try {
 
   const admin = client();
   const operator = client();
-  const adminLogin = ["superadmin@example.com", secret()];
-  const operatorLogin = ["supervisor@example.com", secret()];
+  const password = process.env.FEGCON_TEST_PASSWORD || secret();
+  const adminLogin = ["superadmin@example.com", password];
+  const operatorLogin = ["supervisor@example.com", password];
   let associate, product, credit;
 
   console.log("Versión publicada");
@@ -159,7 +168,7 @@ try {
   });
 
   console.log("Actualización a la versión nueva");
-  install("cpanel");
+  install(join(root, "release/public"));
   const find = async (id = credit) => (await admin.ok("credit-applications")).applications.find((row) => Number(row.id) === Number(id));
   const person = (extra = {}) => ({ name: "Íñigo Ñáñez", document: "2.000.002", phone: "3000000000", address: "Calle 2 # 3-4", company: "", email: "", ...extra });
   const formats = (values = {}) => ({ method: "PATCH", body: { id: credit, operation: "formats", payment_frequency: "quincenal", guarantee_fee: "30000.50", bureau_fee: "8000", cosigners: [person()], ...values } });
@@ -291,6 +300,10 @@ try {
     for (const action of ["me", "dashboard", "associates", "companies", "affiliations", "affiliation-requirements", "products", "savings-transactions", "credit-applications", "credit-installments", "receivables", "payments", "payroll-collections", "promissory-notes", "approval-requests", "audit-log", "users", "settings", "role-permissions", "business-rules", "catalog", "whatsapp-collections"])
       assert.ok((await admin.ok(action)) !== null, action);
   });
+  if (keepOpen) {
+    console.log(`\nSitio local: ${origin}\nCuentas: ${adminLogin[0]} y ${operatorLogin[0]}. Ctrl+C para cerrar.`);
+    await new Promise(() => setInterval(() => {}, 1000));
+  }
   await check("instala la versión nueva en una base vacía", async () => {
     sql("DROP DATABASE fegcon; CREATE DATABASE fegcon CHARACTER SET utf8mb4", "mysql");
     rmSync(join(base, "home/.fegcon-admin.php"));

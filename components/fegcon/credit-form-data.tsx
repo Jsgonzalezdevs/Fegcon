@@ -28,7 +28,7 @@ export function CreditFormData({
 }: {
   application: ApiJson;
   csrf: string;
-  onChange: () => Promise<void>;
+  onChange: (message: string) => Promise<void>;
 }) {
   const manage = useCapability("credits");
   const cosigners = parseCosigners(application.cosigners_json);
@@ -69,11 +69,10 @@ export function CreditFormData({
       });
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "No fue posible guardar.");
-      setMessage(
+      setEditing(false);
+      await onChange(
         data.pending_approval ? "Cambio enviado a revisión." : "Datos actualizados.",
       );
-      setEditing(false);
-      await onChange();
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : "No fue posible guardar.");
     } finally {
