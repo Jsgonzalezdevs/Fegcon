@@ -23,29 +23,29 @@ export const moduleGuides = {
       "Abre la ficha o registra un nuevo asociado.",
       "Verifica sus datos antes de guardar.",
     ],
-    tip: "Retirar a un asociado conserva su historial. Una afiliación es la solicitud previa a su vinculación.",
+    tip: "Retirar a un asociado conserva su historial. Usa el filtro de cumpleaños para ver quién cumple hoy, este mes o en los próximos 30 días.",
   },
   afiliaciones: {
     purpose: "Acompaña una nueva vinculación",
     description:
       "Registra y revisa las solicitudes de personas que quieren hacer parte del fondo.",
     steps: [
-      "Registra los datos del solicitante.",
+      "Registra los datos del formato de afiliación (fecha de nacimiento, dirección, beneficiarios…).",
       "Verifica que los documentos estén completos.",
       "Aprueba o rechaza con la autorización correspondiente.",
     ],
     tip: "Una afiliación aprobada crea el asociado activo. Revisa primero si la persona ya está registrada.",
   },
   empresas: {
-    purpose: "Organiza las empresas vinculadas",
+    purpose: "Empresas con convenio de libranza",
     description:
-      "Mantén los datos de contacto y la información necesaria para los cobros por nómina.",
+      "Mantén los datos del convenio: NIT, dirección, teléfono, representante legal y contacto de nómina.",
     steps: [
       "Busca la empresa antes de crearla.",
-      "Completa la identificación y el contacto.",
+      "Completa NIT, dirección, teléfono y representante legal.",
       "Vincúlala al asociado correspondiente.",
     ],
-    tip: "La empresa es necesaria para agrupar los cobros de libranza. Un independiente puede quedar sin empresa.",
+    tip: "Las empresas no son asociadas: el fondo solo afilia personas naturales. Un independiente puede quedar sin empresa.",
   },
   ahorros: {
     purpose: "Registra cada movimiento con claridad",
@@ -64,7 +64,7 @@ export const moduleGuides = {
       "Reúne los soportes, revisa la capacidad y gestiona la solicitud en un mismo recorrido.",
     steps: [
       "Selecciona el asociado y la modalidad.",
-      "Completa monto, plazo y soportes requeridos.",
+      "Completa monto, plazo, cuenta de destino del desembolso y soportes.",
       "Revisa la decisión y el plan de cuotas.",
     ],
     tip: "Libranza requiere dos desprendibles y certificación laboral. La modalidad independiente requiere declaración de renta y los codeudores definidos para el caso.",
@@ -76,7 +76,7 @@ export const moduleGuides = {
     steps: [
       "Identifica el asociado y el crédito.",
       "Revisa número, valor y estado del pagaré.",
-      "Carga el soporte y confirma su custodia.",
+      "Carga los formatos firmados y revisa cuáles faltan.",
     ],
     tip: "Registrar el pagaré no equivale a tenerlo firmado. Mantén el estado acorde con el documento realmente recibido.",
   },
@@ -112,6 +112,16 @@ export const moduleGuides = {
       "Guarda y verifica el estado del pago.",
     ],
     tip: "Antes de registrar, revisa si ya existe el pago con la misma referencia para evitar duplicados.",
+  },
+  whatsapp: {
+    purpose: "Prepara recordatorios claros de cartera",
+    description: "Consulta obligaciones abiertas, revisa el mensaje con monto y vencimiento, y registra el seguimiento por WhatsApp.",
+    steps: [
+      "Confirma que el saldo y la fecha de vencimiento estén actualizados.",
+      "Verifica teléfono y autorización del asociado para WhatsApp.",
+      "Abre WhatsApp con el mensaje revisado y registra el resultado real.",
+    ],
+    tip: "El enlace wa.me abre el chat con el mensaje precargado. La persona operadora debe revisar y pulsar Enviar; no hay envío automático.",
   },
   convenios: {
     purpose: "Mantén a mano los beneficios del fondo",

@@ -22,6 +22,9 @@ export type DemoState = {
   settings: DemoRow;
   permissions: DemoRow;
   rules: DemoRow;
+  whatsappSettings?: DemoRow;
+  whatsappConsents?: DemoRow[];
+  whatsappLogs?: DemoRow[];
 };
 export const demoUser = {
   demo: true,
@@ -43,6 +46,7 @@ export const moduleLabels = {
   receivables: "Cartera",
   payroll: "Cobros de nómina",
   payments: "Pagos",
+  whatsapp: "WhatsApp de cobros",
   convenios: "Convenios",
   reports: "Reportes",
   rules: "Reglas",
@@ -64,6 +68,11 @@ export function createDemoState(): DemoState {
     tax_id: `DEMO-00${i + 1}`,
     contact_name: "Contacto de demostración",
     contact_email: `empresa${i + 1}@example.com`,
+    address: i < 2 ? `Calle ${10 + i} # 20-3${i} (ficticia)` : null,
+    city: i < 2 ? "Ciudad Demo" : null,
+    phone: i < 2 ? "Sin teléfono real" : null,
+    legal_rep_name: i < 2 ? "Representante de demostración" : null,
+    legal_rep_document: i < 2 ? `DEMO-RL-${i + 1}` : null,
     active: 1,
     created_at: demoDate(-90),
   }));
@@ -89,6 +98,12 @@ export function createDemoState(): DemoState {
     phone: "Sin teléfono real",
     status: i === 7 ? "pendiente" : "activo",
     created_at: demoDate(-80 + i * 4),
+    affiliation_date: demoDate(-80 + i * 4),
+    // Cumpleaños ficticios repartidos alrededor de hoy para probar el filtro.
+    birth_date: `${1980 + i}${demoDate([0, 6, 18, 45, 120, 200, -30, 3][i]).slice(4).replace("-02-29", "-02-28")}`,
+    address: "Dirección de demostración",
+    job_title: "Cargo de demostración",
+    profile: i === 0 ? { city: "Ciudad Demo", gender: "F", mandatory_contribution_pct: 5, savings_beneficiaries: [{ name: "Beneficiario Demo", document: "DEMO-B1", relationship: "Hijo(a)", percentage: 100 }] } : {},
   }));
   const transactions = associates
     .filter((a) => a.status === "activo")
@@ -117,6 +132,9 @@ export function createDemoState(): DemoState {
       requested_amount: 1200000,
       requested_term_months: 12,
       purpose: "Mejoras del hogar · ejemplo",
+      disbursement_bank: "Banco Demo",
+      disbursement_account_type: "ahorros",
+      disbursement_account_number: "0000-DEMO-1",
       credit_channel: "libranza",
       status: "desembolsada",
       monthly_installment: 113471,
@@ -378,5 +396,8 @@ export function createDemoState(): DemoState {
         ],
       },
     },
+    whatsappSettings: { days_before: 3, days_overdue: 1, send_time: "09:00", max_per_day: 50, template: "Hola {nombre}. Te recordamos el pago de {valor} por {obligacion}, con vencimiento el {vencimiento} ({plazo}). Mora estimada: {mora_estim}. Si ya pagaste, ignora este mensaje o envíanos el comprobante. FEGCON." },
+    whatsappConsents: [],
+    whatsappLogs: [],
   };
 }

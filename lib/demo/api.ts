@@ -14,6 +14,23 @@ import {
   isDemoActive,
   type DemoStorage,
 } from "./session.ts";
+import {
+  defaultAffiliationRequirements,
+  missingAffiliationDocuments,
+  receivedDocumentIds,
+  type AffiliationRequirement,
+} from "../affiliation-requirements.ts";
+import { normalizeCreditFormData } from "../credit-form-data.ts";
+import {
+  birthdayMatches,
+  daysUntilBirthday,
+  isValidDate,
+  missingDataMessage,
+  missingRequiredData,
+  normalizeProfile,
+  profileProblems,
+  type BirthdayFilter,
+} from "../associate-profile.ts";
 
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "X-FEGCON-Mode": "demo" } });
@@ -28,17 +45,70 @@ const normalized = (value: string) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
+function withRequirements(state: DemoState): DemoState {
+  if (state.catalog.some((row) => row.category === "documento_afiliacion"))
+    return state;
+  for (const requirement of defaultAffiliationRequirements)
+    state.catalog.push({
+      id: nextId(state.catalog),
+      category: "documento_afiliacion",
+      label: requirement.label,
+      payload: {
+        description: requirement.description,
+        applies_to: requirement.applies_to,
+        sort: requirement.sort,
+      },
+      active: 1,
+    });
+  return state;
+}
 function load(storage: DemoStorage): DemoState {
   try {
     const raw = storage.getItem(DEMO_DATA_KEY);
     if (raw) {
       const state = JSON.parse(raw);
-      if (state.version === 1 && Array.isArray(state.associates)) return { ...state, individualCharges: state.individualCharges || [], benefitUses: state.benefitUses || [] };
+      if (state.version === 1 && Array.isArray(state.associates)) return withRequirements({ ...state, individualCharges: state.individualCharges || [], benefitUses: state.benefitUses || [], whatsappSettings: state.whatsappSettings || createDemoState().whatsappSettings, whatsappConsents: state.whatsappConsents || [], whatsappLogs: state.whatsappLogs || [] });
     }
   } catch {
     /* Reset invalid demonstration data only. */
   }
-  return createDemoState();
+  return withRequirements(createDemoState());
+}
+function requirements(
+  state: DemoState,
+  includeInactive = false,
+): AffiliationRequirement[] {
+  return state.catalog
+    .filter(
+      (row) =>
+        row.category === "documento_afiliacion" &&
+        (includeInactive || Number(row.active)),
+    )
+    .map((row) => ({
+      id: number(row.id),
+      label: String(row.label),
+      description: String(row.payload?.description ?? ""),
+      applies_to: (row.payload?.applies_to === "libranza"
+        ? "libranza"
+        : "todos") as AffiliationRequirement["applies_to"],
+      sort: number(row.payload?.sort ?? 99),
+      active: Number(row.active) ? 1 : 0,
+      template: row.payload?.template ?? null,
+    }))
+    .sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label));
+}
+function affiliationMissing(state: DemoState, row: DemoRow): string[] {
+  if (row.documents_received === undefined && row.documents_status === "completos")
+    return [];
+  return missingAffiliationDocuments(
+    requirements(state),
+    row.documents_received,
+    row.company_name,
+  );
+}
+function activeRequirementIds(state: DemoState, value: unknown): number[] {
+  const active = requirements(state).map((item) => item.id);
+  return receivedDocumentIds(value).filter((id) => active.includes(id));
 }
 const products = [
   {
@@ -242,21 +312,32 @@ export async function handleDemoRequest(
         });
       case "associates": {
         const q = normalized(url.searchParams.get("q") ?? "");
-        return json({
-          associates: state.associates
-            .map((a) => ({
-              ...a,
-              company:
-                state.companies.find(
-                  (c) => number(c.id) === number(a.company_id),
-                )?.name ?? a.company,
-            }))
-            .filter((a) =>
+        const birthday = (url.searchParams.get("birthday") ?? "") as BirthdayFilter;
+        const valid = ["hoy", "mes", "30dias"].includes(birthday);
+        const rows = state.associates
+          .map((a) => ({
+            ...a,
+            company:
+              state.companies.find(
+                (c) => number(c.id) === number(a.company_id),
+              )?.name ?? a.company,
+          }))
+          .filter(
+            (a) =>
               normalized(
                 `${a.first_name} ${a.last_name} ${a.document_number} ${a.company}`,
-              ).includes(q),
-            ),
-        });
+              ).includes(q) &&
+              (!valid ||
+                (a.status === "activo" &&
+                  birthdayMatches(a.birth_date, birthday))),
+          );
+        if (valid)
+          rows.sort(
+            (a, b) =>
+              (daysUntilBirthday(a.birth_date) ?? 999) -
+              (daysUntilBirthday(b.birth_date) ?? 999),
+          );
+        return json({ associates: rows });
       }
       case "companies":
         return json({
@@ -303,7 +384,32 @@ export async function handleDemoRequest(
             .map((i) => person(state, i)),
         });
       case "affiliations":
-        return json({ requests: state.affiliations });
+        return json({
+          requests: state.affiliations.map((row) => ({
+            ...row,
+            documents_received: receivedDocumentIds(row.documents_received),
+            documents_missing:
+              row.status === "en_revision" ? affiliationMissing(state, row) : [],
+            document_files: state.documents.filter(
+              (d) =>
+                number(d.affiliation_id) === number(row.id) &&
+                d.status === "custodiado",
+            ).length,
+          })),
+        });
+      case "affiliation-document-files":
+        return json({
+          files: state.documents.filter(
+            (d) =>
+              number(d.affiliation_id) ===
+                number(url.searchParams.get("affiliation_id")) &&
+              ["custodiado", "pendiente"].includes(String(d.status)),
+          ),
+        });
+      case "affiliation-requirements":
+        return json({
+          requirements: requirements(state, url.searchParams.get("all") === "1"),
+        });
       case "payments":
         return json({
           payments: scoped(state.payments).map((p) => person(state, p)),
@@ -330,6 +436,8 @@ export async function handleDemoRequest(
             ),
           })),
         });
+      case "whatsapp-collections":
+        return json({ settings: state.whatsappSettings, consents: state.whatsappConsents, logs: state.whatsappLogs, associates: state.associates.filter((a) => a.status === "activo") });
       case "promissory-notes":
         return json({
           notes: scoped(state.notes).map((n) => ({
@@ -382,7 +490,13 @@ export async function handleDemoRequest(
       case "settings":
         return json({ settings: state.settings });
       case "business-rules":
-        return json({ rules: state.rules });
+        return json({
+          rules: {
+            ...state.rules,
+            policy_copy:
+              (state.settings as { policy_copy?: unknown }).policy_copy ?? null,
+          },
+        });
       case "role-permissions":
         return json({ modules: moduleLabels, permissions: state.permissions });
       case "approval-requests":
@@ -413,6 +527,8 @@ export async function handleDemoRequest(
         )
           throw new Error("El documento ya está registrado en la demo.");
         const company = state.companies.find((c) => c.name === values.company);
+        const extra = associateExtra(values);
+        assertComplete(values, extra);
         const row = add(state, "associates", {
           first_name: values.firstName,
           last_name: values.lastName,
@@ -423,8 +539,11 @@ export async function handleDemoRequest(
           email: values.email ?? "",
           phone: values.phone ?? "",
           status: "activo",
+          ...extra,
+          affiliation_date: extra.affiliation_date || demoDate(),
+          created_at: new Date().toISOString(),
         });
-        result.associate = { id: row.id, ...values };
+        result.associate = { ...row };
       } else {
         const row = state.associates.find((a) => number(a.id) === id);
         if (!row) throw new Error("El asociado no existe.");
@@ -440,11 +559,36 @@ export async function handleDemoRequest(
               null,
             email: values.email,
             phone: values.phone,
+            ...associateExtra(values),
+            affiliation_date:
+              associateExtra(values).affiliation_date || row.affiliation_date,
           });
       }
     } else if (action === "companies") {
-      if (!values.name) throw new Error("Ingresa el nombre de la empresa.");
-      result.id = add(state, "companies", { ...values, active: 1 }).id;
+      const name = String(values.name ?? "").trim();
+      if (!name) throw new Error("El nombre de la empresa es obligatorio.");
+      if (values.contact_email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(values.contact_email)))
+        throw new Error("El correo de contacto no es válido.");
+      const fields = Object.fromEntries(
+        ["tax_id", "contact_name", "contact_email", "address", "city", "phone", "legal_rep_name", "legal_rep_document"].map(
+          (key) => [key, String(values[key] ?? "").trim() || null],
+        ),
+      );
+      const existing = method === "PATCH" ? state.companies.find((c) => number(c.id) === id) : undefined;
+      if (method === "PATCH" && !existing) throw new Error("La empresa no existe.");
+      if (state.companies.some((c) => c !== existing && normalized(String(c.name)) === normalized(name)))
+        throw new Error("Ya existe una empresa con ese nombre o NIT.");
+      if (existing) {
+        const previous = existing.name;
+        Object.assign(existing, { name, ...fields });
+        for (const associate of state.associates)
+          if (associate.company === previous) associate.company = name;
+        result.message = "Datos de la empresa actualizados.";
+        result.id = existing.id;
+      } else {
+        result.id = add(state, "companies", { name, ...fields, active: 1 }).id;
+        result.message = "Empresa registrada.";
+      }
     } else if (action === "savings-transactions") {
       validateAssociate(state, values.associate_id);
       const amount = number(values.amount);
@@ -489,6 +633,12 @@ export async function handleDemoRequest(
         const row = state.applications.find(r => number(r.id) === id);
         if (!row || !["libranza", "transferencia", "efectivo", "consignacion"].includes(values.payment_method) || !["alta", "normal", "baja"].includes(values.priority)) throw new Error("Forma de pago, prioridad o crédito inválido.");
         row.payment_method = values.payment_method; row.priority = values.priority;
+        if ("disbursement_account_number" in values) Object.assign(row, disbursementAccount(values));
+      } else if (method === "PATCH" && values.operation === "formats") {
+        const row = state.applications.find((r) => number(r.id) === id);
+        if (!row) throw new Error("No se encontró el crédito.");
+        const associate = state.associates.find((a) => number(a.id) === number(row.associate_id));
+        Object.assign(row, normalizeCreditFormData(values, number(row.requested_amount), String(associate?.document_number ?? "")));
       } else if (method === "POST") {
         validateAssociate(state, values.associate_id);
         // Older demo callers may omit these fields; UI always supplies them.
@@ -509,6 +659,7 @@ export async function handleDemoRequest(
           );
         result.id = add(state, "applications", {
           ...values,
+          ...disbursementAccount(values),
           requested_amount: number(values.amount),
           requested_term_months: number(values.term_months),
           status: "en_revision",
@@ -622,10 +773,21 @@ export async function handleDemoRequest(
           throw new Error("Esta persona ya está registrada como asociada en FEGCON.");
         if (state.affiliations.some((row) => String(row.document_number).replace(/[\s.-]/g, "").toUpperCase() === documentKey && row.status === "en_revision"))
           throw new Error("Ya existe una solicitud de afiliación pendiente para este documento.");
-        result.id = add(state, "affiliations", {
+        const received = activeRequirementIds(state, values.documents_received);
+        const extra = associateExtra(values);
+        assertComplete(values, extra);
+        const draft = {
           ...values,
+          ...extra,
           company_name: values.company,
+          documents_received: received,
           status: "en_revision",
+        };
+        result.id = add(state, "affiliations", {
+          ...draft,
+          documents_status: affiliationMissing(state, draft).length
+            ? "pendientes"
+            : "completos",
         }).id;
       } else {
         const row = state.affiliations.find((r) => number(r.id) === id);
@@ -633,6 +795,11 @@ export async function handleDemoRequest(
           throw new Error("Esta solicitud ya fue revisada.");
         if (!["aprobada", "rechazada"].includes(values.status))
           throw new Error("Selecciona una decisión válida.");
+        const missing = affiliationMissing(state, row);
+        if (values.status === "aprobada" && missing.length)
+          throw new Error(
+            `No se puede aprobar: faltan documentos obligatorios (${missing.join(", ")}). Márcalos como recibidos antes de aprobar.`,
+          );
         row.status = values.status;
         row.reviewed_at = demoDate();
         if (values.status === "aprobada") {
@@ -647,6 +814,10 @@ export async function handleDemoRequest(
               company_id: state.companies.find((c) => c.name === row.company_name)?.id ?? null,
               email: row.email, phone: row.phone, status: "activo",
               affiliation_date: demoDate(),
+              birth_date: row.birth_date || existingAssociate.birth_date,
+              address: row.address || existingAssociate.address,
+              job_title: row.job_title || existingAssociate.job_title,
+              profile: Object.keys(row.profile || {}).length ? row.profile : existingAssociate.profile,
             });
           } else {
             add(state, "associates", {
@@ -656,9 +827,154 @@ export async function handleDemoRequest(
               company_id: state.companies.find((c) => c.name === row.company_name)?.id ?? null,
               status: "activo", email: row.email, phone: row.phone,
               affiliation_date: demoDate(),
+              birth_date: row.birth_date ?? null, address: row.address ?? null,
+              job_title: row.job_title ?? null, profile: row.profile ?? {},
             });
           }
         }
+      }
+    } else if (action === "affiliation-documents") {
+      const row = state.affiliations.find((r) => number(r.id) === id);
+      if (!row || row.status !== "en_revision")
+        throw new Error("Solo puedes actualizar documentos de solicitudes en revisión.");
+      row.documents_received = activeRequirementIds(state, values.documents_received);
+      const missing = affiliationMissing(state, row);
+      row.documents_status = missing.length ? "pendientes" : "completos";
+      result.documents_missing = missing;
+      result.message = missing.length
+        ? `Documentos actualizados. Aún faltan: ${missing.join(", ")}.`
+        : "Documentos completos. La solicitud ya puede aprobarse.";
+    } else if (action === "affiliation-document-files") {
+      if (method === "DELETE") {
+        const file = state.documents.find(
+          (d) => number(d.id) === id && d.affiliation_id !== undefined,
+        );
+        if (!file || file.status !== "custodiado")
+          throw new Error("El escaneo ya fue retirado o no existe.");
+        file.status = "retirado";
+        result.message =
+          "Escaneo retirado de la vista operativa; se conserva en la carpeta privada. Si el documento ya no es válido, desmárcalo como recibido.";
+      } else {
+        const row = state.affiliations.find(
+          (r) => number(r.id) === number(values.affiliation_id),
+        );
+        if (!row || row.status !== "en_revision")
+          throw new Error("Los escaneos se adjuntan a solicitudes en revisión.");
+        const requirementId = number(values.requirement_id);
+        if (!requirements(state).some((item) => item.id === requirementId) || !values.file?.name)
+          throw new Error("Selecciona el documento requerido y adjunta el escaneo.");
+        if (number(values.file.size) > 15 * 1024 * 1024)
+          throw new Error("El archivo debe pesar menos de 15 MB.");
+        result.id = add(state, "documents", {
+          affiliation_id: number(row.id),
+          requirement_id: requirementId,
+          original_name: values.file.name,
+          mime_type: values.file.type,
+          byte_size: values.file.size,
+          status: "custodiado",
+          created_at: new Date().toISOString(),
+        }).id;
+        row.documents_received = activeRequirementIds(state, [
+          ...receivedDocumentIds(row.documents_received),
+          requirementId,
+        ]);
+        const missing = affiliationMissing(state, row);
+        row.documents_status = missing.length ? "pendientes" : "completos";
+        result.pending_approval = false;
+        result.documents_missing = missing;
+        result.message = missing.length
+          ? `Escaneo simulado y documento marcado como recibido (solo se guardó el nombre). Aún faltan: ${missing.join(", ")}.`
+          : "Escaneo simulado (solo se guardó el nombre). Documentos completos: la solicitud ya puede aprobarse.";
+      }
+    } else if (action === "affiliation-requirements") {
+      const label = String(values.label ?? "").trim();
+      const existing =
+        method === "PATCH"
+          ? state.catalog.find(
+              (r) => number(r.id) === id && r.category === "documento_afiliacion",
+            )
+          : undefined;
+      if (method === "PATCH" && !existing) throw new Error("El requisito no existe.");
+      const nextLabel = "label" in values ? label : existing?.label;
+      if (!nextLabel) throw new Error("Escribe el nombre del documento requerido.");
+      if (
+        state.catalog.some(
+          (r) =>
+            r.category === "documento_afiliacion" &&
+            r !== existing &&
+            normalized(String(r.label)) === normalized(nextLabel),
+        )
+      )
+        throw new Error("Ya existe un requisito con ese nombre.");
+      const payload = { ...(existing?.payload || {}) };
+      if ("description" in values) payload.description = String(values.description).trim();
+      if ("applies_to" in values)
+        payload.applies_to = values.applies_to === "libranza" ? "libranza" : "todos";
+      if ("sort" in values) payload.sort = number(values.sort);
+      payload.description ??= "";
+      payload.applies_to ??= "todos";
+      payload.sort ??= requirements(state, true).length + 1;
+      const active = "active" in values ? (values.active ? 1 : 0) : (existing?.active ?? 1);
+      if (existing) {
+        Object.assign(existing, { label: nextLabel, payload, active });
+        result.message = "Requisito actualizado.";
+      } else {
+        result.id = add(state, "catalog", {
+          category: "documento_afiliacion",
+          label: nextLabel,
+          payload,
+          active,
+        }).id;
+        result.message = "Requisito agregado.";
+      }
+    } else if (action === "affiliation-requirement-template") {
+      const row = state.catalog.find(
+        (r) => number(r.id) === id && r.category === "documento_afiliacion",
+      );
+      if (!row) throw new Error("El requisito no existe.");
+      if (method === "DELETE") {
+        delete row.payload.template;
+        result.message = "Formato retirado de la demo.";
+      } else {
+        if (!values.file?.name) throw new Error("Selecciona el formato en PDF, JPG o PNG.");
+        if (number(values.file.size) > 15 * 1024 * 1024)
+          throw new Error("El archivo debe pesar menos de 15 MB.");
+        row.payload = {
+          ...row.payload,
+          template: {
+            name: values.file.name,
+            mime_type: values.file.type,
+            byte_size: values.file.size,
+          },
+        };
+        result.message =
+          "Formato simulado: solo se guardó el nombre en esta pestaña. El contenido no se carga ni se conserva.";
+      }
+    } else if (action === "whatsapp-collections" && method === "PATCH") {
+      if (values.kind === "log_status") {
+        const log = state.whatsappLogs!.find((row) => number(row.id) === number(values.id));
+        if (!log || !["enviado", "fallido", "respondido"].includes(String(values.status))) throw new Error("Actividad o resultado inválido.");
+        log.status = values.status; result.message = "Resultado actualizado solo en la demostración.";
+      } else {
+        const associate = validateAssociate(state, values.associate_id);
+        const status = String(values.status || "");
+        if (!["autorizado", "revocado"].includes(status)) throw new Error("Selecciona un estado de autorización válido.");
+        const existing = state.whatsappConsents!.find((row) => number(row.associate_id) === number(associate.id));
+        if (existing) Object.assign(existing, { status, updated_at: demoDate() });
+        else state.whatsappConsents!.push({ associate_id: associate.id, status, updated_at: demoDate() });
+        result.message = "Preferencia actualizada solo en la demostración.";
+      }
+    } else if (action === "whatsapp-collections" && method === "POST") {
+      if (values.kind === "settings") {
+        const { kind: _kind, ...settings } = values;
+        state.whatsappSettings = { ...state.whatsappSettings, ...settings };
+        result.settings = state.whatsappSettings;
+        result.message = "Preferencias guardadas únicamente en la demo; no hay envíos automáticos.";
+      } else if (values.kind === "log") {
+        const consent = state.whatsappConsents!.find((row) => number(row.associate_id) === number(values.associate_id) && row.status === "autorizado");
+        if (!consent) throw new Error("Confirma la autorización de WhatsApp para esta persona de demostración.");
+        const log = { id: nextId(state.whatsappLogs!), associate_id: number(values.associate_id), obligation_id: number(values.obligation_id), obligation_type: values.obligation_type, message: values.message, status: "vista_previa", created_at: demoDate() };
+        state.whatsappLogs!.unshift(log); result.message = "Vista previa guardada en la demo. No se envió ningún mensaje.";
       }
     } else if (action === "receivables") {
       validateAssociate(state, values.associate_id);
@@ -840,4 +1156,64 @@ export async function handleDemoRequest(
       422,
     );
   }
+}
+
+/** Mismas reglas que associate_extra_fields() del backend PHP. */
+function associateExtra(values: DemoRow) {
+  const birth = String(values.birthDate ?? values.birth_date ?? "");
+  const affiliation = String(values.affiliationDate ?? values.affiliation_date ?? "");
+  if (birth && !isValidDate(birth)) throw new Error("La fecha de nacimiento no es válida.");
+  if (birth && birth > demoDate()) throw new Error("La fecha de nacimiento no puede ser futura.");
+  if (affiliation && !isValidDate(affiliation)) throw new Error("La fecha de ingreso al fondo no es válida.");
+  if (affiliation && affiliation > demoDate()) throw new Error("La fecha de ingreso al fondo no puede ser futura.");
+  const profile = normalizeProfile(values.profile);
+  const problems = profileProblems(profile);
+  if (problems.length) throw new Error(problems[0]);
+  return {
+    birth_date: birth || null,
+    address: String(values.address ?? "").trim().slice(0, 255) || null,
+    job_title: String(values.jobTitle ?? values.job_title ?? "").trim().slice(0, 150) || null,
+    affiliation_date: affiliation || null,
+    profile,
+  };
+}
+
+/** Mismas reglas que credit_disbursement_account() del backend PHP. */
+function disbursementAccount(values: DemoRow) {
+  const bank = String(values.disbursement_bank ?? "").trim().slice(0, 80);
+  const type = String(values.disbursement_account_type ?? "");
+  const accountNumber = String(values.disbursement_account_number ?? "").replace(/[^0-9A-Za-z-]/g, "");
+  if (type && !["ahorros", "corriente", "billetera"].includes(type))
+    throw new Error("Selecciona un tipo de cuenta válido.");
+  if ((bank || type || accountNumber) && !(bank && type && accountNumber))
+    throw new Error("Completa banco, tipo y número de la cuenta de destino.");
+  if (["transferencia", "consignacion"].includes(String(values.payment_method)) && !accountNumber)
+    throw new Error("Para pagar por transferencia o consignación registra la cuenta de destino del crédito.");
+  const thirdParty = values.disbursement_owner === "tercero" && Boolean(accountNumber);
+  const holder = thirdParty ? String(values.disbursement_holder_name ?? "").trim().slice(0, 160) : "";
+  const holderDocument = thirdParty ? String(values.disbursement_holder_document ?? "").trim().slice(0, 50) : "";
+  if (thirdParty && (!holder || !holderDocument))
+    throw new Error("Si la cuenta es de otra persona, registra el nombre y el documento del titular.");
+  return {
+    disbursement_bank: bank || null,
+    disbursement_account_type: type || null,
+    disbursement_account_number: accountNumber || null,
+    disbursement_holder_name: holder || null,
+    disbursement_holder_document: holderDocument || null,
+  };
+}
+
+/** Mismas reglas que assert_associate_complete() del backend PHP. */
+function assertComplete(values: DemoRow, extra: ReturnType<typeof associateExtra>) {
+  const missing = missingRequiredData(
+    {
+      birthDate: extra.birth_date,
+      address: extra.address,
+      email: values.email,
+      phone: values.phone,
+      jobTitle: extra.job_title,
+    },
+    extra.profile,
+  );
+  if (missing.length) throw new Error(missingDataMessage(missing));
 }

@@ -9,6 +9,8 @@ import { AssociateSelect } from "./associate-select";
 
 import { apiFetch } from "@/lib/fegcon-api";
 
+import { CreditFormData } from "./credit-form-data";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -303,7 +305,7 @@ export function CreditScreen({
   const [associateId, setAssociateId] = useState(""),
     [amount, setAmount] = useState(""),
     [term, setTerm] = useState(""),
-    [purpose, setPurpose] = useState(""),
+    [account, setAccount] = useState(emptyAccount),
     [creditChannel, setCreditChannel] = useState("libranza"),
     [requiredCosigners, setRequiredCosigners] = useState<
       Record<number, string>
@@ -526,7 +528,7 @@ export function CreditScreen({
           product_id: Number(products[0]?.id),
           amount: numericAmount,
           term_months: months,
-          purpose,
+          ...account,
           credit_channel: creditChannel,
           payment_method: paymentMethod,
           priority,
@@ -547,7 +549,7 @@ export function CreditScreen({
       setCreateOpen(false);
       setAmount("");
       setTerm("");
-      setPurpose("");
+      setAccount(emptyAccount);
       setCreditChannel("libranza");
       setPaymentMethod("libranza"); setPriority("normal");
       await load();
@@ -559,7 +561,7 @@ export function CreditScreen({
     }
   };
   const visibleRecords = rows.filter(row =>
-    (!recordStatus || row.status === recordStatus) && matchesRecord(recordSearch, [row.first_name, row.last_name, row.requested_amount, row.credit_channel, row.status, row.id]));
+    (!recordStatus || row.status === recordStatus) && matchesRecord(recordSearch, [row.first_name, row.last_name, row.requested_amount, row.credit_channel, row.status, row.id, row.disbursement_bank, row.disbursement_account_number]));
   const recordStatuses = Array.from(new Set(rows.map(row => String(row.status || "")))).filter(Boolean);
   return (
     <div className="page">
@@ -682,14 +684,11 @@ export function CreditScreen({
                 <option value="alta">Alta</option><option value="normal">Normal</option><option value="baja">Baja</option>
               </select>
             </label>
-            <label>
-              Destino del crédito
-              <Input
-                value={purpose}
-                onChange={(event) => setPurpose(event.target.value)}
-                maxLength={255}
-              />
-            </label>
+            <DisbursementAccountFields
+              value={account}
+              onChange={setAccount}
+              required={["transferencia", "consignacion"].includes(paymentMethod)}
+            />
             {capacityLoading && associateId && (
               <p className="form-guidance md:col-span-2" role="status">
                 Consultando aportes y cupo disponible…
@@ -898,6 +897,7 @@ export function CreditScreen({
                             <div className="credit-record-actions">
                               <h3>Gestión de la solicitud #{row.id}</h3>
                               <CreditTerms application={row} csrf={csrf} onChange={load} />
+                              <CreditFormData application={row} csrf={csrf} onChange={load} />
                           {row.status === "en_revision" &&
                           role === "superadmin" ? (
                             <>
@@ -1063,12 +1063,165 @@ function CreditTerms({ application, csrf, onChange }: { application: ApiJson; cs
   return <div className="space-y-2">
     <small className="block">Pago: {labels[String(application.payment_method)] || "Sin registrar"}</small>
     <small className="block">Prioridad: {application.priority || "normal"}</small>
-    {manage && <Button variant="outline" disabled={busy} onClick={() => setEditing(!editing)}>Editar pago y prioridad</Button>}
+    <small className="block">Cuenta de destino: {accountLabel(application)}</small>
+    {manage && <Button variant="outline" disabled={busy} onClick={() => setEditing(!editing)}>Editar pago, prioridad y cuenta</Button>}
     {editing && <form onSubmit={submit} className="space-y-2">
       <label>Forma de pago<select name="payment_method" required defaultValue={application.payment_method || ""} className="w-full rounded-md border p-2"><option value="" disabled>Seleccionar</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>Prioridad<select name="priority" defaultValue={application.priority || "normal"} className="w-full rounded-md border p-2"><option value="alta">Alta</option><option value="normal">Normal</option><option value="baja">Baja</option></select></label>
+      <label>Banco<Input name="disbursement_bank" maxLength={80} list="fegcon-banks" defaultValue={application.disbursement_bank || ""} /></label>
+      <label>Tipo de cuenta<select name="disbursement_account_type" defaultValue={application.disbursement_account_type || ""} className="w-full rounded-md border p-2"><option value="">Sin registrar</option>{Object.entries(accountTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Número de cuenta<Input name="disbursement_account_number" maxLength={40} inputMode="numeric" defaultValue={application.disbursement_account_number || ""} /></label>
+      <label>¿A nombre de quién está?<select name="disbursement_owner" defaultValue={application.disbursement_holder_name ? "tercero" : "asociado"} className="w-full rounded-md border p-2"><option value="asociado">Del asociado</option><option value="tercero">De otra persona</option></select></label>
+      <label>Titular (solo si es de otra persona)<Input name="disbursement_holder_name" maxLength={160} defaultValue={application.disbursement_holder_name || ""} /></label>
+      <label>Documento del titular<Input name="disbursement_holder_document" maxLength={50} defaultValue={application.disbursement_holder_document || ""} /></label>
       <Button type="submit" disabled={busy}>Guardar</Button>
     </form>}
     {message && <small role="status">{message}</small>}
   </div>;
+}
+
+export const accountTypeLabels: Record<string, string> = {
+  ahorros: "Ahorros",
+  corriente: "Corriente",
+  billetera: "Billetera digital (Nequi, Daviplata…)",
+};
+const commonBanks = [
+  "Bancolombia", "Banco de Bogotá", "Davivienda", "BBVA", "Banco de Occidente", "Banco Popular",
+  "Banco AV Villas", "Banco Caja Social", "Banco Agrario", "Scotiabank Colpatria", "Itaú",
+  "Banco Falabella", "Banco Pichincha", "Bancoomeva", "Banco W", "Nequi", "Daviplata",
+];
+type DisbursementAccount = {
+  disbursement_bank: string;
+  disbursement_account_type: string;
+  disbursement_account_number: string;
+  disbursement_owner: "asociado" | "tercero";
+  disbursement_holder_name: string;
+  disbursement_holder_document: string;
+};
+const emptyAccount: DisbursementAccount = {
+  disbursement_bank: "",
+  disbursement_account_type: "",
+  disbursement_account_number: "",
+  disbursement_owner: "asociado",
+  disbursement_holder_name: "",
+  disbursement_holder_document: "",
+};
+
+export function accountLabel(row: ApiJson): string {
+  if (!row?.disbursement_account_number)
+    return row?.purpose ? `Sin cuenta · destino anterior: ${row.purpose}` : "Sin registrar";
+  return [
+    row.disbursement_bank,
+    accountTypeLabels[String(row.disbursement_account_type)] || row.disbursement_account_type,
+    `N.º ${row.disbursement_account_number}`,
+    row.disbursement_holder_name
+      ? `Titular: ${row.disbursement_holder_name} (${row.disbursement_holder_document})`
+      : "A nombre del asociado",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function DisbursementAccountFields({
+  value,
+  onChange,
+  required,
+}: {
+  value: DisbursementAccount;
+  onChange: (value: DisbursementAccount) => void;
+  required: boolean;
+}) {
+  return (
+    <fieldset className="md:col-span-2 grid gap-3 md:grid-cols-3 disbursement-account">
+      <legend>
+        Cuenta de destino del crédito{required ? "" : " (opcional)"}
+        <small> · donde se consigna o transfiere el desembolso</small>
+      </legend>
+      <label>
+        Banco
+        <Input
+          list="fegcon-banks"
+          maxLength={80}
+          required={required}
+          value={value.disbursement_bank}
+          onChange={(event) => onChange({ ...value, disbursement_bank: event.target.value })}
+        />
+        <datalist id="fegcon-banks">
+          {commonBanks.map((bank) => (
+            <option key={bank} value={bank} />
+          ))}
+        </datalist>
+      </label>
+      <label>
+        Tipo de cuenta
+        <select
+          className="w-full rounded-md border p-2"
+          required={required}
+          value={value.disbursement_account_type}
+          onChange={(event) => onChange({ ...value, disbursement_account_type: event.target.value })}
+        >
+          <option value="">Seleccionar</option>
+          {Object.entries(accountTypeLabels).map(([type, label]) => (
+            <option key={type} value={type}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Número de cuenta
+        <Input
+          inputMode="numeric"
+          maxLength={40}
+          required={required}
+          value={value.disbursement_account_number}
+          onChange={(event) =>
+            onChange({
+              ...value,
+              disbursement_account_number: event.target.value.replace(/[^0-9A-Za-z-]/g, ""),
+            })
+          }
+        />
+      </label>
+      <label>
+        ¿A nombre de quién está?
+        <select
+          className="w-full rounded-md border p-2"
+          value={value.disbursement_owner}
+          onChange={(event) =>
+            onChange({
+              ...value,
+              disbursement_owner: event.target.value as DisbursementAccount["disbursement_owner"],
+            })
+          }
+        >
+          <option value="asociado">Del asociado</option>
+          <option value="tercero">De otra persona (lo pidió el asociado)</option>
+        </select>
+      </label>
+      {value.disbursement_owner === "tercero" && (
+        <>
+          <label>
+            Nombre del titular
+            <Input
+              required
+              maxLength={160}
+              value={value.disbursement_holder_name}
+              onChange={(event) => onChange({ ...value, disbursement_holder_name: event.target.value })}
+            />
+          </label>
+          <label>
+            Documento del titular
+            <Input
+              required
+              maxLength={50}
+              inputMode="numeric"
+              value={value.disbursement_holder_document}
+              onChange={(event) => onChange({ ...value, disbursement_holder_document: event.target.value })}
+            />
+          </label>
+        </>
+      )}
+    </fieldset>
+  );
 }

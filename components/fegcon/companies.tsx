@@ -34,9 +34,11 @@ export function CompaniesPanel({
 }) {
   const canManage = useCapability("companies");
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [editing, setEditing] = useState<ApiJson | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const closeCreateForm = () => {
     setShowCreateForm(false);
+    setEditing(null);
     addButtonRef.current?.focus();
   };
   const [companies, setCompanies] = useState<ApiJson[]>([]),
@@ -81,14 +83,14 @@ export function CompaniesPanel({
     setNotice("");
     try {
       const response = await apiFetch("/api/?action=companies", {
-        method: "POST",
+        method: editing ? "PATCH" : "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify({
-          name: values.get("name"),
-          tax_id: values.get("tax_id"),
-          contact_name: values.get("contact_name"),
-          contact_email: values.get("contact_email"),
+          ...(editing ? { id: Number(editing.id) } : {}),
+          ...Object.fromEntries(
+            companyFields.map(({ name }) => [name, values.get(name) ?? ""]),
+          ),
         }),
       });
       const data = await readJson(response);
@@ -101,7 +103,12 @@ export function CompaniesPanel({
         go("mis_solicitudes");
         return;
       }
-      setNotice("Empresa registrada para los cobros de nómina.");
+      setNotice(
+        data.message ||
+          (editing
+            ? "Datos de la empresa actualizados."
+            : "Empresa registrada para los cobros de nómina."),
+      );
       await load();
     } catch (reason) {
       setError(
@@ -116,9 +123,9 @@ export function CompaniesPanel({
   return (
     <div className="page">
       <Heading
-        eyebrow="NÓMINA"
-        title="Empresas"
-        text="Registra las empresas que realizan descuentos de libranza y prepara sus relaciones de cobro de los días 10 y 20."
+        eyebrow="CONVENIOS DE LIBRANZA"
+        title="Empresas con convenio"
+        text="Empresas con las que FEGCON tiene convenio de libranza. No son asociadas: los estatutos solo admiten personas naturales como asociados."
       />
       <section className="data-panel">
         <div className="table-tools">
@@ -134,7 +141,10 @@ export function CompaniesPanel({
                 type="button"
                 aria-expanded={showCreateForm}
                 aria-controls="create-company-form"
-                onClick={() => setShowCreateForm(true)}
+                onClick={() => {
+                  setEditing(null);
+                  setShowCreateForm(true);
+                }}
               >
                 <Plus aria-hidden="true" />
                 Agregar empresa
@@ -180,7 +190,9 @@ export function CompaniesPanel({
             onSubmit={submit}
           >
             <div className="flex items-center justify-between gap-3 md:col-span-2">
-              <b id="create-company-title">Crear empresa</b>
+              <b id="create-company-title">
+                {editing ? `Editar ${editing.name}` : "Crear empresa"}
+              </b>
               <Button
                 type="button"
                 variant="ghost"
@@ -193,52 +205,30 @@ export function CompaniesPanel({
                 <X aria-hidden="true" />
               </Button>
             </div>
-            <label>
-              Nombre de la empresa
-              <Input
-                name="name"
-                maxLength={190}
-                autoComplete="organization"
-                autoFocus
-                required
-                disabled={saving}
-              />
-            </label>
-            <label>
-              NIT
-              <Input
-                name="tax_id"
-                maxLength={50}
-                inputMode="numeric"
-                disabled={saving}
-              />
-            </label>
-            <label>
-              Nombre de contacto
-              <Input
-                name="contact_name"
-                maxLength={160}
-                autoComplete="name"
-                disabled={saving}
-              />
-            </label>
-            <label>
-              Correo de contacto
-              <Input
-                name="contact_email"
-                type="email"
-                maxLength={190}
-                autoComplete="email"
-                disabled={saving}
-              />
-            </label>
+            {companyFields.map((field) => (
+              <label key={`${editing?.id ?? "new"}-${field.name}`}>
+                {field.label}
+                <Input
+                  name={field.name}
+                  type={field.type ?? "text"}
+                  maxLength={field.max}
+                  inputMode={field.numeric ? "numeric" : undefined}
+                  autoFocus={field.name === "name"}
+                  required={field.name === "name"}
+                  defaultValue={editing?.[field.name] ?? ""}
+                  disabled={saving}
+                />
+              </label>
+            ))}
             <div className="md:col-span-2">
               <Button className="violet-button" type="submit" disabled={saving}>
                 {saving
                   ? "Guardando…"
                   : role === "operador"
-                    ? "Solicitar registro"
-                    : "Registrar empresa"}
+                    ? "Enviar para revisión"
+                    : editing
+                      ? "Guardar cambios"
+                      : "Registrar empresa"}
               </Button>
               {role === "operador" && (
                 <small className="ml-3">
@@ -272,20 +262,61 @@ export function CompaniesPanel({
             <TableHeader>
               <TableRow>
                 <TableHead>Empresa</TableHead>
-                <TableHead>NIT</TableHead>
+                <TableHead>Representante legal</TableHead>
+                <TableHead>Dirección y teléfono</TableHead>
                 <TableHead>Contacto</TableHead>
-                <TableHead>Correo</TableHead>
+                {canManage && <TableHead>Acciones</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {companies.map((company) => (
                 <TableRow key={company.id}>
-                  <TableCell className="font-semibold">
-                    {company.name}
+                  <TableCell>
+                    <b>{company.name}</b>
+                    <small className="block text-slate-500">
+                      NIT {company.tax_id || "sin registrar"}
+                    </small>
                   </TableCell>
-                  <TableCell>{company.tax_id || "—"}</TableCell>
-                  <TableCell>{company.contact_name || "—"}</TableCell>
-                  <TableCell>{company.contact_email || "—"}</TableCell>
+                  <TableCell>
+                    {company.legal_rep_name || "—"}
+                    {company.legal_rep_document && (
+                      <small className="block text-slate-500">
+                        C.C. {company.legal_rep_document}
+                      </small>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {[company.address, company.city].filter(Boolean).join(", ") || "—"}
+                    {company.phone && (
+                      <small className="block text-slate-500">
+                        Tel. {company.phone}
+                      </small>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {company.contact_name || "—"}
+                    {company.contact_email && (
+                      <small className="block text-slate-500">
+                        {company.contact_email}
+                      </small>
+                    )}
+                  </TableCell>
+                  {canManage && (
+                    <TableCell>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setEditing(company);
+                          setShowCreateForm(true);
+                          setNotice("");
+                        }}
+                      >
+                        {missingCompanyData(company).length
+                          ? `Completar (${missingCompanyData(company).length})`
+                          : "Editar"}
+                      </Button>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -302,4 +333,35 @@ export function CompaniesPanel({
       </section>
     </div>
   );
+}
+
+const companyFields: {
+  name: string;
+  label: string;
+  max: number;
+  type?: string;
+  numeric?: boolean;
+}[] = [
+  { name: "name", label: "Nombre de la empresa", max: 190 },
+  { name: "tax_id", label: "NIT", max: 50, numeric: true },
+  { name: "address", label: "Dirección", max: 255 },
+  { name: "city", label: "Ciudad / municipio", max: 120 },
+  { name: "phone", label: "Teléfono", max: 50, type: "tel" },
+  { name: "legal_rep_name", label: "Representante legal", max: 160 },
+  { name: "legal_rep_document", label: "Cédula del representante legal", max: 50, numeric: true },
+  { name: "contact_name", label: "Contacto de nómina", max: 160 },
+  { name: "contact_email", label: "Correo de contacto", max: 190, type: "email" },
+];
+
+/** Datos del convenio que la Gerencia pidió tener por empresa. */
+export function missingCompanyData(company: ApiJson): string[] {
+  return [
+    ["tax_id", "NIT"],
+    ["address", "dirección"],
+    ["phone", "teléfono"],
+    ["legal_rep_name", "representante legal"],
+    ["legal_rep_document", "cédula del representante"],
+  ]
+    .filter(([key]) => !String(company?.[key] ?? "").trim())
+    .map(([, label]) => label);
 }

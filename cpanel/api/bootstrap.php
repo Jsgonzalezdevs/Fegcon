@@ -94,6 +94,23 @@ function db(): PDO {
         $pdo->exec("INSERT INTO admin_migrations(migration_key) VALUES('affiliation_cycles_v1')");
     }
     $pdo->exec("CREATE TABLE IF NOT EXISTS configuration_catalog (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, category VARCHAR(80) NOT NULL, label VARCHAR(190) NOT NULL, payload LONGTEXT NOT NULL, active TINYINT(1) NOT NULL DEFAULT 1, created_by INT UNSIGNED NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY category_label (category,label)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $requirementsMigration = $pdo->query("SELECT migration_key FROM admin_migrations WHERE migration_key='affiliation_requirements_v1'")->fetchColumn();
+    if (!$requirementsMigration) {
+        $hasChecklist = $pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='affiliation_requests' AND column_name='documents_checklist'")->fetchColumn();
+        if (!(int)$hasChecklist) $pdo->exec('ALTER TABLE affiliation_requests ADD COLUMN documents_checklist LONGTEXT NULL AFTER documents_status');
+        $existingRequirements = $pdo->query("SELECT COUNT(*) FROM configuration_catalog WHERE category='documento_afiliacion'")->fetchColumn();
+        if (!(int)$existingRequirements) {
+            $seed = $pdo->prepare("INSERT INTO configuration_catalog(category,label,payload) VALUES('documento_afiliacion',?,?)");
+            foreach ([
+                ['Formato de afiliación al fondo', 'Formulario FEGCON diligenciado y firmado: datos personales, información laboral, beneficiarios y deducciones autorizadas.', 'todos', 1],
+                ['Autorización para tratamiento de datos personales', 'Firmada y con huella. Autoriza el tratamiento de datos y la consulta en centrales de riesgo (Ley 1581 de 2012).', 'todos', 2],
+                ['Autorización de descuento por libranza', 'Firmada por el asociado para descontar aportes y cuotas por nómina o libranza (Ley 1527 de 2012). Gerencia la exige a todos los solicitantes.', 'todos', 3],
+            ] as [$label, $description, $scope, $sort]) {
+                $seed->execute([$label, json_encode(['description' => $description, 'applies_to' => $scope, 'sort' => $sort], JSON_UNESCAPED_UNICODE)]);
+            }
+        }
+        $pdo->exec("INSERT INTO admin_migrations(migration_key) VALUES('affiliation_requirements_v1')");
+    }
     $pdo->exec("CREATE TABLE IF NOT EXISTS payments (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, associate_id INT UNSIGNED NOT NULL, payment_method_id INT UNSIGNED NULL, concept VARCHAR(150) NOT NULL, amount DECIMAL(14,2) NOT NULL, reference VARCHAR(100) NULL, status ENUM('pendiente','aplicado','anulado') NOT NULL DEFAULT 'aplicado', received_on DATE NOT NULL, recorded_by INT UNSIGNED NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (associate_id) REFERENCES associates(id), FOREIGN KEY (payment_method_id) REFERENCES configuration_catalog(id), FOREIGN KEY (recorded_by) REFERENCES internal_users(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     foreach (['credit_installment_id' => 'BIGINT UNSIGNED NULL'] as $column => $definition) {
         $check = $pdo->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?');
@@ -114,13 +131,40 @@ function db(): PDO {
     $pdo->exec("CREATE TABLE IF NOT EXISTS promissory_notes (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, associate_id INT UNSIGNED NOT NULL, credit_application_id BIGINT UNSIGNED NULL, note_number VARCHAR(100) NOT NULL UNIQUE, status ENUM('borrador','pendiente_firma','firmado','custodiado','anulado') NOT NULL DEFAULT 'borrador', notes VARCHAR(255) NULL, created_by INT UNSIGNED NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (associate_id) REFERENCES associates(id), FOREIGN KEY (credit_application_id) REFERENCES credit_applications(id), FOREIGN KEY (created_by) REFERENCES internal_users(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $pdo->exec("CREATE TABLE IF NOT EXISTS promissory_documents (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, promissory_note_id BIGINT UNSIGNED NOT NULL, label VARCHAR(120) NOT NULL, original_name VARCHAR(255) NOT NULL, storage_key VARCHAR(64) NOT NULL UNIQUE, mime_type VARCHAR(80) NOT NULL, byte_size INT UNSIGNED NOT NULL, status ENUM('pendiente','custodiado','rechazado','retirado') NOT NULL DEFAULT 'pendiente', created_by INT UNSIGNED NOT NULL, reviewed_by INT UNSIGNED NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TIMESTAMP NULL, FOREIGN KEY (promissory_note_id) REFERENCES promissory_notes(id), FOREIGN KEY (created_by) REFERENCES internal_users(id), FOREIGN KEY (reviewed_by) REFERENCES internal_users(id), KEY promissory_documents_note_status_idx (promissory_note_id,status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $pdo->exec("CREATE TABLE IF NOT EXISTS credit_documents (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, credit_application_id BIGINT UNSIGNED NOT NULL, label VARCHAR(80) NOT NULL, original_name VARCHAR(255) NOT NULL, storage_key VARCHAR(64) NOT NULL UNIQUE, mime_type VARCHAR(80) NOT NULL, byte_size INT UNSIGNED NOT NULL, status ENUM('pendiente','custodiado','rechazado','retirado') NOT NULL DEFAULT 'pendiente', created_by INT UNSIGNED NOT NULL, reviewed_by INT UNSIGNED NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TIMESTAMP NULL, FOREIGN KEY (credit_application_id) REFERENCES credit_applications(id), FOREIGN KEY (created_by) REFERENCES internal_users(id), FOREIGN KEY (reviewed_by) REFERENCES internal_users(id), KEY credit_documents_application_status_idx (credit_application_id,status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS affiliation_document_files (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, affiliation_request_id BIGINT UNSIGNED NOT NULL, requirement_id INT UNSIGNED NOT NULL, original_name VARCHAR(255) NOT NULL, storage_key VARCHAR(64) NOT NULL UNIQUE, mime_type VARCHAR(80) NOT NULL, byte_size INT UNSIGNED NOT NULL, status ENUM('pendiente','custodiado','rechazado','retirado') NOT NULL DEFAULT 'pendiente', created_by INT UNSIGNED NOT NULL, reviewed_by INT UNSIGNED NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TIMESTAMP NULL, FOREIGN KEY (affiliation_request_id) REFERENCES affiliation_requests(id), FOREIGN KEY (created_by) REFERENCES internal_users(id), FOREIGN KEY (reviewed_by) REFERENCES internal_users(id), KEY affiliation_files_request_status_idx (affiliation_request_id,status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     foreach (['payment_method' => "VARCHAR(30) NULL", 'priority' => "VARCHAR(10) NOT NULL DEFAULT 'normal'"] as $column => $definition) {
         $check=$pdo->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?');
         $check->execute(['credit_applications',$column]);
         if (!(int)$check->fetchColumn()) $pdo->exec('ALTER TABLE credit_applications ADD COLUMN '.$column.' '.$definition);
     }
     $pdo->exec("CREATE TABLE IF NOT EXISTS associate_charges (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, associate_id INT UNSIGNED NOT NULL, frequency VARCHAR(10) NOT NULL, due_date DATE NOT NULL, description VARCHAR(255) NOT NULL, amount DECIMAL(14,2) NOT NULL, status VARCHAR(15) NOT NULL DEFAULT 'pendiente', created_by INT UNSIGNED NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (associate_id) REFERENCES associates(id), FOREIGN KEY (created_by) REFERENCES internal_users(id), KEY charge_period (due_date,frequency)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS whatsapp_collection_consents (associate_id INT UNSIGNED PRIMARY KEY, status ENUM('autorizado','revocado') NOT NULL, consented_at TIMESTAMP NULL, updated_by INT UNSIGNED NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, FOREIGN KEY (associate_id) REFERENCES associates(id), FOREIGN KEY (updated_by) REFERENCES internal_users(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS whatsapp_collection_log (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, associate_id INT UNSIGNED NOT NULL, obligation_type ENUM('receivable','installment') NOT NULL, obligation_id BIGINT UNSIGNED NOT NULL, phone VARCHAR(50) NOT NULL, status ENUM('abierto') NOT NULL DEFAULT 'abierto', created_by INT UNSIGNED NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (associate_id) REFERENCES associates(id), FOREIGN KEY (created_by) REFERENCES internal_users(id), KEY whatsapp_collection_associate_date_idx (associate_id,created_at), KEY whatsapp_collection_obligation_idx (obligation_type,obligation_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $pdo->exec("CREATE TABLE IF NOT EXISTS associate_benefits (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, associate_id INT UNSIGNED NOT NULL, catalog_id INT UNSIGNED NULL, entry_type VARCHAR(10) NOT NULL, used_on DATE NOT NULL, description VARCHAR(255) NOT NULL, amount DECIMAL(14,2) NOT NULL DEFAULT 0, created_by INT UNSIGNED NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (associate_id) REFERENCES associates(id), FOREIGN KEY (catalog_id) REFERENCES configuration_catalog(id), FOREIGN KEY (created_by) REFERENCES internal_users(id), KEY benefit_associate_date (associate_id,used_on)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // Formato de afiliación FEGCON: fecha de nacimiento, dirección y perfil completo;
+    // datos del convenio de las empresas y cuenta bancaria de desembolso del crédito.
+    if (!$pdo->query("SELECT migration_key FROM admin_migrations WHERE migration_key='associate_profile_v1'")->fetchColumn()) {
+    $columnCheck=$pdo->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?');
+    foreach ([
+        ['associates','birth_date','DATE NULL'],['associates','address','VARCHAR(255) NULL'],['associates','job_title','VARCHAR(150) NULL'],['associates','affiliation_date','DATE NULL'],['associates','profile_json','LONGTEXT NULL'],
+        ['affiliation_requests','birth_date','DATE NULL'],['affiliation_requests','address','VARCHAR(255) NULL'],['affiliation_requests','job_title','VARCHAR(150) NULL'],['affiliation_requests','profile_json','LONGTEXT NULL'],
+        ['companies','address','VARCHAR(255) NULL'],['companies','city','VARCHAR(120) NULL'],['companies','phone','VARCHAR(50) NULL'],['companies','legal_rep_name','VARCHAR(160) NULL'],['companies','legal_rep_document','VARCHAR(50) NULL'],
+        ['credit_applications','disbursement_bank','VARCHAR(80) NULL'],['credit_applications','disbursement_account_type','VARCHAR(20) NULL'],['credit_applications','disbursement_account_number','VARCHAR(40) NULL'],['credit_applications','disbursement_holder_name','VARCHAR(160) NULL'],['credit_applications','disbursement_holder_document','VARCHAR(50) NULL'],
+    ] as [$table,$column,$definition]) {
+        $columnCheck->execute([$table,$column]);
+        if (!(int)$columnCheck->fetchColumn()) $pdo->exec('ALTER TABLE '.$table.' ADD COLUMN '.$column.' '.$definition);
+    }
+    $pdo->exec("INSERT INTO admin_migrations(migration_key) VALUES('associate_profile_v1')");
+    }
+    // Formatos de crédito FEGCON: frecuencia de descuento, costos que se restan del desembolso y codeudores.
+    if (!$pdo->query("SELECT migration_key FROM admin_migrations WHERE migration_key='credit_form_data_v1'")->fetchColumn()) {
+        $columnCheck=$pdo->prepare('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?');
+        foreach (['payment_frequency' => 'VARCHAR(10) NULL', 'guarantee_fee' => 'DECIMAL(14,2) NULL', 'bureau_fee' => 'DECIMAL(14,2) NULL', 'cosigners_json' => 'LONGTEXT NULL'] as $column => $definition) {
+            $columnCheck->execute(['credit_applications',$column]);
+            if (!(int)$columnCheck->fetchColumn()) $pdo->exec('ALTER TABLE credit_applications ADD COLUMN '.$column.' '.$definition);
+        }
+        $pdo->exec("INSERT INTO admin_migrations(migration_key) VALUES('credit_form_data_v1')");
+    }
     return $pdo;
 }
 
@@ -146,9 +190,14 @@ function body(): array {
 
 function clean($value): string { return is_string($value) ? trim($value) : ''; }
 function normalize_document_number(string $value): string { return strtoupper(preg_replace('/[\s.\-]/u', '', $value) ?? ''); }
+function normalize_whatsapp_phone(string $value): string {
+    $digits = preg_replace('/\D+/', '', $value) ?? '';
+    if (preg_match('/^3\d{9}$/', $digits)) $digits = '57'.$digits;
+    return preg_match('/^573\d{9}$/', $digits) ? $digits : '';
+}
 
 function role_permission_defaults(): array {
-    $modules = ['inicio','associates','affiliations','companies','savings','credits','promissory','receivables','payroll','payments','convenios','reports','rules','approvals'];
+    $modules = ['inicio','associates','affiliations','companies','savings','credits','promissory','receivables','payroll','payments','whatsapp','convenios','reports','rules','approvals'];
     $permissions = [];
     foreach ($modules as $module) $permissions[$module] = ['view' => true, 'manage' => !in_array($module, ['inicio','reports','rules','approvals'], true)];
     return $permissions;
@@ -177,6 +226,11 @@ function enforce_module_permission(PDO $db, string $action, string $method, arra
         'approval-requests' => ['approvals', ['GET' => 'view']],
         'associates' => ['associates', ['GET' => 'view', 'POST' => 'manage', 'PATCH' => 'manage', 'DELETE' => 'manage']],
         'affiliations' => ['affiliations', ['GET' => 'view', 'POST' => 'manage', 'PATCH' => 'manage']],
+        'affiliation-documents' => ['affiliations', ['PATCH' => 'manage']],
+        'affiliation-requirements' => ['affiliations', ['GET' => 'view']],
+        'affiliation-requirement-template' => ['affiliations', ['GET' => 'view']],
+        'affiliation-document-files' => ['affiliations', ['GET' => 'view', 'POST' => 'manage', 'DELETE' => 'manage']],
+        'affiliation-document-file' => ['affiliations', ['GET' => 'view']],
         'savings-transactions' => ['savings', ['GET' => 'view', 'POST' => 'manage']],
         'savings-balance' => ['savings', ['GET' => 'view']],
         'credit-capacity' => ['credits', ['GET' => 'view']],
@@ -188,8 +242,9 @@ function enforce_module_permission(PDO $db, string $action, string $method, arra
         'promissory-documents' => ['promissory', ['GET' => 'view', 'POST' => 'manage', 'DELETE' => 'manage']],
         'promissory-document-file' => ['promissory', ['GET' => 'view']],
         'receivables' => ['receivables', ['GET' => 'view', 'POST' => 'manage']],
+        'whatsapp-collections' => ['whatsapp', ['GET' => 'view', 'POST' => 'manage', 'PATCH' => 'manage']],
         'payments' => ['payments', ['GET' => 'view', 'POST' => 'manage']],
-        'companies' => ['companies', ['GET' => 'view', 'POST' => 'manage']],
+        'companies' => ['companies', ['GET' => 'view', 'POST' => 'manage', 'PATCH' => 'manage']],
         'catalog' => ['convenios', ['GET' => 'view', 'POST' => 'manage']],
         'products' => ['credits', ['GET' => 'view']],
         'payroll-collections' => ['payroll', ['GET' => 'view', 'POST' => 'manage', 'PATCH' => 'manage']],
@@ -260,7 +315,8 @@ function active_savings_components(PDO $db, int $associateId, bool $lockAssociat
     return ['vista' => (float)($row['vista'] ?? 0), 'aportes' => (float)($row['aportes'] ?? 0)];
 }
 
-function valid_iso_date(string $value): bool {
+function valid_iso_date($value): bool {
+    if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) return false;
     $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
     return $date instanceof DateTimeImmutable && $date->format('Y-m-d') === $value;
 }
@@ -322,6 +378,218 @@ function private_credit_document_path(int $associateId, int $creditId, string $k
     return $resolved . DIRECTORY_SEPARATOR . $key;
 }
 
+/** Requisitos documentales de afiliación (catálogo `documento_afiliacion`). */
+function affiliation_requirements(PDO $db, bool $includeInactive = false): array {
+    $rows = $db->query('SELECT id,label,payload,active FROM configuration_catalog WHERE category="documento_afiliacion"' . ($includeInactive ? '' : ' AND active=1'))->fetchAll();
+    $requirements = [];
+    foreach ($rows as $row) {
+        $payload = json_decode((string)$row['payload'], true) ?: [];
+        $template = is_array($payload['template'] ?? null) ? $payload['template'] : null;
+        $requirements[] = [
+            'id' => (int)$row['id'],
+            'label' => (string)$row['label'],
+            'description' => (string)($payload['description'] ?? ''),
+            'applies_to' => ($payload['applies_to'] ?? 'todos') === 'libranza' ? 'libranza' : 'todos',
+            'sort' => (int)($payload['sort'] ?? 99),
+            'active' => (int)$row['active'],
+            'template' => $template ? ['name' => (string)($template['original_name'] ?? 'formato'), 'mime_type' => (string)($template['mime_type'] ?? ''), 'byte_size' => (int)($template['byte_size'] ?? 0)] : null,
+        ];
+    }
+    usort($requirements, static fn(array $a, array $b): int => [$a['sort'], $a['label']] <=> [$b['sort'], $b['label']]);
+    return $requirements;
+}
+
+function affiliation_received_ids($value): array {
+    if (is_string($value)) $value = json_decode($value, true);
+    $ids = [];
+    foreach (is_array($value) ? $value : [] as $entry) { $id = (int)$entry; if ($id > 0) $ids[$id] = $id; }
+    sort($ids);
+    return array_values($ids);
+}
+
+/** Solo conserva identificadores de requisitos activos. */
+function normalize_affiliation_documents(PDO $db, $value): array {
+    $active = array_column(affiliation_requirements($db), 'id');
+    return array_values(array_filter(affiliation_received_ids($value), static fn(int $id): bool => in_array($id, $active, true)));
+}
+
+/** Nombres de los requisitos obligatorios pendientes para una solicitud. */
+function affiliation_missing_documents(PDO $db, array $request, ?array $requirements = null): array {
+    $raw = $request['documents_checklist'] ?? null;
+    // Solicitudes anteriores a la lista de requisitos que ya figuraban completas.
+    if (($raw === null || $raw === '') && ($request['documents_status'] ?? '') === 'completos') return [];
+    $received = affiliation_received_ids($raw);
+    $missing = [];
+    foreach ($requirements ?? affiliation_requirements($db) as $requirement) {
+        if (!$requirement['active']) continue;
+        if ($requirement['applies_to'] === 'libranza' && trim((string)($request['company_name'] ?? '')) === '') continue;
+        if (!in_array($requirement['id'], $received, true)) $missing[] = $requirement['label'];
+    }
+    return $missing;
+}
+
+function affiliation_document_labels(PDO $db, array $ids): array {
+    $labels = [];
+    foreach (affiliation_requirements($db) as $requirement) if (in_array($requirement['id'], $ids, true)) $labels[] = $requirement['label'];
+    return $labels;
+}
+
+function insert_affiliation_request(PDO $db, array $v, int $createdBy): int {
+    $doc = substr(clean($v['document_number'] ?? ''), 0, 50); $company = substr(clean($v['company'] ?? ''), 0, 190);
+    $received = normalize_affiliation_documents($db, $v['documents_received'] ?? []);
+    $checklist = json_encode($received, JSON_THROW_ON_ERROR);
+    $status = affiliation_missing_documents($db, ['company_name' => $company, 'documents_checklist' => $checklist]) ? 'pendientes' : 'completos';
+    $extra = associate_extra_fields($v); assert_associate_complete($v, $extra);
+    $q = $db->prepare('INSERT INTO affiliation_requests(document_number,first_name,last_name,email,phone,company_name,documents_status,documents_checklist,created_by,birth_date,address,job_title,profile_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    $q->execute([$doc, substr(clean($v['first_name'] ?? ''), 0, 100), substr(clean($v['last_name'] ?? ''), 0, 100), substr(clean($v['email'] ?? ''), 0, 190), substr(clean($v['phone'] ?? ''), 0, 50), $company, $status, $checklist, $createdBy, $extra['birth_date'], $extra['address'], $extra['job_title'], $extra['profile_json']]);
+    return (int)$db->lastInsertId();
+}
+
+function update_affiliation_documents(PDO $db, int $id, $received, int $userId): array {
+    $q = $db->prepare('SELECT * FROM affiliation_requests WHERE id=? FOR UPDATE'); $q->execute([$id]); $request = $q->fetch();
+    if (!$request || $request['status'] !== 'en_revision') throw new RuntimeException('Solo puedes actualizar documentos de solicitudes en revisión.');
+    $ids = normalize_affiliation_documents($db, $received);
+    $request['documents_checklist'] = json_encode($ids, JSON_THROW_ON_ERROR);
+    $missing = affiliation_missing_documents($db, $request);
+    $q = $db->prepare('UPDATE affiliation_requests SET documents_checklist=?,documents_status=? WHERE id=?');
+    $q->execute([$request['documents_checklist'], $missing ? 'pendientes' : 'completos', $id]);
+    audit($db, $userId, 'afiliacion', $id, 'documentos', $missing ? 'Faltan: ' . implode(', ', $missing) : 'Documentos completos');
+    return $missing;
+}
+
+/** Campos del formato de afiliación (mismo listado que lib/associate-profile.ts). */
+function associate_profile_spec(): array {
+    $money = ['number', 0, 999999999999];
+    return [
+        'document_issue_place'=>['text',120],'document_issue_date'=>['date'],'birth_city'=>['text',120],'birth_country'=>['text',80],'residence_country'=>['text',80],
+        'gender'=>['select',['F','M']],'marital_status'=>['select',['soltero','casado','union_libre','viudo','divorciado']],'children_count'=>['number',0,30],'dependents_count'=>['number',0,30],
+        'education_level'=>['select',['ninguno','primaria','bachillerato','tecnologico','universitario','especializacion']],'professional_title'=>['text',150],
+        'city'=>['text',120],'housing_type'=>['select',['propia','familiar','arrendada']],'residence_time'=>['text',60],'stratum'=>['select',['1','2','3','4','5','6']],'home_phone'=>['text',50],
+        'instagram'=>['text',120],'facebook'=>['text',120],'x_twitter'=>['text',120],
+        'contract_term'=>['select',['indefinido','fijo','labor_contratada']],'employer_tax_id'=>['text',50],'is_independent'=>['select',['si','no']],'economic_activity'=>['text',150],'monthly_income'=>$money,
+        'admission_fee'=>$money,'mandatory_contribution_pct'=>['number',5,10],'programmed_savings'=>$money,
+    ];
+}
+
+function profile_text($value, int $max): string {
+    if (!is_scalar($value)) return '';
+    return mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]/u', ' ', (string)$value) ?? ''), 0, $max);
+}
+
+/** Limpia el perfil del formato de afiliación y valida beneficiarios. */
+function normalize_associate_profile($input): array {
+    if (is_string($input)) $input = json_decode($input, true);
+    $source = is_array($input) ? $input : [];
+    $profile = [];
+    foreach (associate_profile_spec() as $key => $rule) {
+        $raw = $source[$key] ?? null;
+        if ($raw === null || trim((string)$raw) === '') continue;
+        if ($rule[0] === 'select') { if (in_array((string)$raw, $rule[1], true)) $profile[$key] = (string)$raw; }
+        elseif ($rule[0] === 'number') { $n = str_replace(',', '.', (string)$raw); if (is_numeric($n) && (float)$n >= $rule[1] && (float)$n <= $rule[2]) $profile[$key] = 0 + $n; }
+        elseif ($rule[0] === 'date') { if (valid_iso_date($raw)) $profile[$key] = $raw; }
+        else { $value = profile_text($raw, $rule[1]); if ($value !== '') $profile[$key] = $value; }
+    }
+    $savings = []; $total = 0.0;
+    foreach (array_slice(is_array($source['savings_beneficiaries'] ?? null) ? $source['savings_beneficiaries'] : [], 0, 3) as $row) {
+        if (!is_array($row)) continue; $name = profile_text($row['name'] ?? '', 160); if ($name === '') continue;
+        $pct = is_numeric($row['percentage'] ?? null) && (float)$row['percentage'] > 0 && (float)$row['percentage'] <= 100 ? 0 + $row['percentage'] : null; $total += (float)$pct;
+        $savings[] = ['name' => $name, 'document' => profile_text($row['document'] ?? '', 50), 'relationship' => profile_text($row['relationship'] ?? '', 60), 'percentage' => $pct];
+    }
+    if ($total > 100) throw new RuntimeException('Los porcentajes de los beneficiarios de ahorros y aportes suman más de 100%.');
+    if ($savings) $profile['savings_beneficiaries'] = $savings;
+    $activities = [];
+    foreach (array_slice(is_array($source['activity_beneficiaries'] ?? null) ? $source['activity_beneficiaries'] : [], 0, 3) as $row) {
+        if (!is_array($row)) continue; $name = profile_text($row['name'] ?? '', 160); if ($name === '') continue;
+        $activities[] = ['name' => $name, 'document' => profile_text($row['document'] ?? '', 50), 'relationship' => profile_text($row['relationship'] ?? '', 60), 'birth_date' => valid_iso_date($row['birth_date'] ?? null) ? $row['birth_date'] : ''];
+    }
+    if ($activities) $profile['activity_beneficiaries'] = $activities;
+    return $profile;
+}
+
+/** Datos del formato que viven en columnas propias (cumpleaños, dirección, cargo, ingreso). */
+function associate_extra_fields(array $v): array {
+    $birth = $v['birthDate'] ?? $v['birth_date'] ?? '';
+    $affiliation = $v['affiliationDate'] ?? $v['affiliation_date'] ?? '';
+    if ($birth !== '' && $birth !== null && !valid_iso_date($birth)) throw new RuntimeException('La fecha de nacimiento no es válida.');
+    if ($birth && $birth > date('Y-m-d')) throw new RuntimeException('La fecha de nacimiento no puede ser futura.');
+    if ($affiliation !== '' && $affiliation !== null && !valid_iso_date($affiliation)) throw new RuntimeException('La fecha de ingreso al fondo no es válida.');
+    if ($affiliation && $affiliation > date('Y-m-d')) throw new RuntimeException('La fecha de ingreso al fondo no puede ser futura.');
+    $profile = normalize_associate_profile($v['profile'] ?? []);
+    return [
+        'birth_date' => $birth ?: null,
+        'address' => profile_text($v['address'] ?? '', 255) ?: null,
+        'job_title' => profile_text($v['jobTitle'] ?? $v['job_title'] ?? '', 150) ?: null,
+        'affiliation_date' => $affiliation ?: null,
+        'profile_json' => $profile ? json_encode($profile, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : null,
+    ];
+}
+
+/**
+ * Gerencia exige todo el formato al registrar un asociado o una afiliación nueva
+ * (mismas excepciones que missingRequiredData() en lib/associate-profile.ts).
+ */
+function associate_required_missing(array $v, array $extra): array {
+    $profile = $extra['profile_json'] ? (json_decode($extra['profile_json'], true) ?: []) : [];
+    $has = static fn($value): bool => $value !== null && trim((string)$value) !== '';
+    $independent = ($profile['is_independent'] ?? '') === 'si';
+    $missing = [];
+    if (!$extra['birth_date']) $missing[] = 'fecha de nacimiento';
+    if (!$extra['address']) $missing[] = 'dirección de residencia';
+    if (!$has($v['email'] ?? null)) $missing[] = 'correo electrónico';
+    if (!$has($v['phone'] ?? null)) $missing[] = 'celular';
+    if (!$independent && !$extra['job_title']) $missing[] = 'cargo actual';
+    $labels = ['document_issue_place'=>'lugar de expedición','document_issue_date'=>'fecha de expedición','birth_city'=>'ciudad de nacimiento','birth_country'=>'país de nacimiento','residence_country'=>'país de residencia','gender'=>'sexo','marital_status'=>'estado civil','children_count'=>'número de hijos','dependents_count'=>'personas a cargo','education_level'=>'nivel de estudios','professional_title'=>'título profesional','city'=>'ciudad','housing_type'=>'vivienda','residence_time'=>'tiempo en la residencia','stratum'=>'estrato','contract_term'=>'término del contrato','employer_tax_id'=>'NIT o C.C. del contratista','is_independent'=>'si es independiente','economic_activity'=>'actividad económica','monthly_income'=>'ingresos','admission_fee'=>'cuota de admisión','mandatory_contribution_pct'=>'cuota obligatoria','programmed_savings'=>'ahorro programado'];
+    foreach ($labels as $key => $label) {
+        if ($key === 'professional_title' && !in_array($profile['education_level'] ?? '', ['tecnologico','universitario','especializacion'], true)) continue;
+        if (in_array($key, ['contract_term','employer_tax_id'], true) && $independent) continue;
+        if ($key === 'economic_activity' && !$independent) continue;
+        if (!array_key_exists($key, $profile) || !$has($profile[$key])) $missing[] = $label;
+    }
+    if (!$has($profile['instagram'] ?? null) && !$has($profile['facebook'] ?? null) && !$has($profile['x_twitter'] ?? null)) $missing[] = 'al menos una red social';
+    $savings = $profile['savings_beneficiaries'] ?? [];
+    if (!$savings) $missing[] = 'beneficiario de ahorros y aportes';
+    else { $total = 0.0; foreach ($savings as $row) { if (($row['percentage'] ?? null) === null) { $missing[] = 'porcentaje de cada beneficiario'; $total = 100; break; } $total += (float)$row['percentage']; } if (abs($total - 100) > 0.01) $missing[] = 'porcentajes de beneficiarios que sumen 100%'; }
+    return $missing;
+}
+
+function assert_associate_complete(array $v, array $extra): void {
+    $missing = associate_required_missing($v, $extra);
+    if ($missing) throw new RuntimeException('Faltan datos obligatorios del formato de afiliación: ' . implode(', ', array_slice($missing, 0, 8)) . (count($missing) > 8 ? ' y ' . (count($missing) - 8) . ' más' : '') . '.');
+}
+
+/** Datos de la cuenta bancaria donde se consigna el desembolso del crédito. */
+function credit_disbursement_account(array $v): array {
+    $bank = profile_text($v['disbursement_bank'] ?? '', 80); $type = (string)($v['disbursement_account_type'] ?? ''); $number = preg_replace('/[^0-9A-Za-z-]/', '', (string)($v['disbursement_account_number'] ?? ''));
+    if ($type !== '' && !in_array($type, ['ahorros','corriente','billetera'], true)) throw new RuntimeException('Selecciona un tipo de cuenta válido.');
+    if (($bank !== '' || $number !== '' || $type !== '') && ($bank === '' || $number === '' || $type === '')) throw new RuntimeException('Completa banco, tipo y número de la cuenta de destino.');
+    if (strlen($number) > 40) throw new RuntimeException('El número de cuenta es demasiado largo.');
+    if (($v['payment_method'] ?? '') === 'transferencia' || ($v['payment_method'] ?? '') === 'consignacion') { if ($number === '') throw new RuntimeException('Para pagar por transferencia o consignación registra la cuenta de destino del crédito.'); }
+    // El asociado puede pedir que se gire a la cuenta de otra persona: se registra el titular.
+    $thirdParty = ($v['disbursement_owner'] ?? '') === 'tercero' && $number !== '';
+    $holder = $thirdParty ? profile_text($v['disbursement_holder_name'] ?? '', 160) : ''; $holderDocument = $thirdParty ? profile_text($v['disbursement_holder_document'] ?? '', 50) : '';
+    if ($thirdParty && ($holder === '' || $holderDocument === '')) throw new RuntimeException('Si la cuenta es de otra persona, registra el nombre y el documento del titular.');
+    return ['disbursement_bank' => $bank ?: null, 'disbursement_account_type' => $type ?: null, 'disbursement_account_number' => $number ?: null, 'disbursement_holder_name' => $holder ?: null, 'disbursement_holder_document' => $holderDocument ?: null];
+}
+
+/** Datos de una empresa con convenio de libranza. */
+function company_fields(array $v): array {
+    $email = profile_text($v['contact_email'] ?? '', 190);
+    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) throw new RuntimeException('El correo de contacto no es válido.');
+    $name = profile_text($v['company_name'] ?? $v['name'] ?? '', 190);
+    if ($name === '') throw new RuntimeException('El nombre de la empresa es obligatorio.');
+    return ['name' => $name, 'tax_id' => profile_text($v['tax_id'] ?? '', 50) ?: null, 'contact_name' => profile_text($v['contact_name'] ?? '', 160) ?: null, 'contact_email' => $email ?: null,
+        'address' => profile_text($v['address'] ?? '', 255) ?: null, 'city' => profile_text($v['city'] ?? '', 120) ?: null, 'phone' => profile_text($v['phone'] ?? '', 50) ?: null,
+        'legal_rep_name' => profile_text($v['legal_rep_name'] ?? '', 160) ?: null, 'legal_rep_document' => profile_text($v['legal_rep_document'] ?? '', 50) ?: null];
+}
+
+/** Marca un requisito como recibido cuando se custodia su escaneo firmado. */
+function mark_affiliation_document_received(PDO $db, int $affiliationId, int $requirementId, int $userId): ?array {
+    $q = $db->prepare('SELECT status,documents_checklist FROM affiliation_requests WHERE id=?'); $q->execute([$affiliationId]); $request = $q->fetch();
+    if (!$request || $request['status'] !== 'en_revision') return null;
+    $ids = affiliation_received_ids($request['documents_checklist'] ?? null); $ids[] = $requirementId;
+    return update_affiliation_documents($db, $affiliationId, $ids, $userId);
+}
+
 function verify_csrf(): void {
     start_session();
     $token = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
@@ -358,12 +626,17 @@ function apply_approved_change(PDO $db, int $requesterId, int $reviewerId, strin
             $terms=credit_terms($v);$id=(int)($v['id']??0);
             $q=$db->prepare('SELECT id FROM credit_applications WHERE id=? FOR UPDATE');$q->execute([$id]);if(!$q->fetchColumn())throw new RuntimeException('El crédito no existe.');
             $q=$db->prepare('UPDATE credit_applications SET payment_method=?,priority=? WHERE id=?');$q->execute([$terms['payment_method'],$terms['priority'],$id]);
+            if(array_key_exists('disbursement_account_number',$v)){$account=credit_disbursement_account($v);$q=$db->prepare('UPDATE credit_applications SET disbursement_bank=?,disbursement_account_type=?,disbursement_account_number=?,disbursement_holder_name=?,disbursement_holder_document=? WHERE id=?');$q->execute([...array_values($account),$id]);}
             audit($db,$reviewerId,'credito',$id,'actualizar','Forma de pago y prioridad');return ['id'=>$id];
+        case 'credit_form_data':
+            $id=(int)($v['id']??0);$data=credit_form_data($db,$v);
+            $q=$db->prepare('UPDATE credit_applications SET payment_frequency=?,guarantee_fee=?,bureau_fee=?,cosigners_json=? WHERE id=?');$q->execute([$data['payment_frequency'],$data['guarantee_fee'],$data['bureau_fee'],$data['cosigners_json'],$id]);
+            audit($db,$reviewerId,'credito',$id,'actualizar','Costos y codeudores');return ['id'=>$id];
         case 'company_create':
-            $name=substr(clean($v['company_name']??''),0,190);$taxId=substr(clean($v['tax_id']??''),0,50);$contact=substr(clean($v['contact_name']??''),0,160);$email=substr(clean($v['contact_email']??''),0,190);
-            if(!$name)throw new RuntimeException('El nombre de la empresa es obligatorio.');
-            if($email!==''&&!filter_var($email,FILTER_VALIDATE_EMAIL))throw new RuntimeException('El correo de contacto no es válido.');
-            $q=$db->prepare('INSERT INTO companies(name,tax_id,contact_name,contact_email) VALUES(?,?,?,?)');$q->execute([$name,$taxId?:null,$contact?:null,$email?:null]);$id=(int)$db->lastInsertId();audit($db,$reviewerId,'empresa',$id,'crear_aprobado',$name);return ['entity'=>'empresa','id'=>$id];
+            $c=company_fields($v);$q=$db->prepare('INSERT INTO companies(name,tax_id,contact_name,contact_email,address,city,phone,legal_rep_name,legal_rep_document) VALUES(?,?,?,?,?,?,?,?,?)');$q->execute(array_values($c));$id=(int)$db->lastInsertId();audit($db,$reviewerId,'empresa',$id,'crear_aprobado',$c['name']);return ['entity'=>'empresa','id'=>$id];
+        case 'company_update':
+            $id=(int)($v['id']??0);$c=company_fields($v);$q=$db->prepare('SELECT id FROM companies WHERE id=? FOR UPDATE');$q->execute([$id]);if(!$q->fetchColumn())throw new RuntimeException('La empresa no existe.');
+            $q=$db->prepare('UPDATE companies SET name=?,tax_id=?,contact_name=?,contact_email=?,address=?,city=?,phone=?,legal_rep_name=?,legal_rep_document=? WHERE id=?');$q->execute([...array_values($c),$id]);audit($db,$reviewerId,'empresa',$id,'actualizar_aprobado',$c['name']);return ['entity'=>'empresa','id'=>$id];
         case 'associate_create':
             $first = clean($v['firstName'] ?? ''); $last = clean($v['lastName'] ?? ''); $document = clean($v['documentNumber'] ?? '');
             if (!$first || !$last || !$document) throw new RuntimeException('Datos del asociado incompletos.');
@@ -372,15 +645,16 @@ function apply_approved_change(PDO $db, int $requesterId, int $reviewerId, strin
                 $q = $db->prepare('SELECT id FROM companies WHERE name=? LIMIT 1'); $q->execute([$companyName]); $companyId = $q->fetchColumn();
                 if (!$companyId) { $q = $db->prepare('INSERT INTO companies(name) VALUES (?)'); $q->execute([$companyName]); $companyId = (int) $db->lastInsertId(); }
             }
-            $q = $db->prepare('INSERT INTO associates(document_type,document_number,first_name,last_name,email,phone,company_id,status) VALUES(?,?,?,?,?,?,?,"activo")');
-            $q->execute([clean($v['documentType'] ?? '') ?: 'CC', $document, $first, $last, clean($v['email'] ?? '') ?: null, clean($v['phone'] ?? '') ?: null, $companyId ?: null]);
+            $extra = associate_extra_fields($v); assert_associate_complete($v, $extra);
+            $q = $db->prepare('INSERT INTO associates(document_type,document_number,first_name,last_name,email,phone,company_id,status,birth_date,address,job_title,affiliation_date,profile_json) VALUES(?,?,?,?,?,?,?,"activo",?,?,?,?,?)');
+            $q->execute([clean($v['documentType'] ?? '') ?: 'CC', $document, $first, $last, clean($v['email'] ?? '') ?: null, clean($v['phone'] ?? '') ?: null, $companyId ?: null, $extra['birth_date'], $extra['address'], $extra['job_title'], $extra['affiliation_date'] ?? date('Y-m-d'), $extra['profile_json']]);
             $id = (int) $db->lastInsertId();
             $q = $db->prepare('INSERT INTO associate_events(associate_id,event_type,title,description,created_by) VALUES (?,"registro","Registro aprobado","El registro fue revisado y aprobado por la Superadmin.",?)'); $q->execute([$id, $reviewerId]);
             audit($db, $reviewerId, 'asociado', $id, 'crear_aprobado', $document); return ['entity' => 'asociado', 'id' => $id];
         case 'associate_update':
             $id=(int)($v['id']??0);$first=clean($v['firstName']??'');$last=clean($v['lastName']??'');$document=clean($v['documentNumber']??'');if(!$id||!$first||!$last||!$document)throw new RuntimeException('Datos del asociado incompletos.');
             $companyId=null;$companyName=clean($v['company']??'');if($companyName!==''){$q=$db->prepare('SELECT id FROM companies WHERE name=? LIMIT 1');$q->execute([$companyName]);$companyId=$q->fetchColumn();if(!$companyId){$q=$db->prepare('INSERT INTO companies(name) VALUES(?)');$q->execute([$companyName]);$companyId=(int)$db->lastInsertId();}}
-            $q=$db->prepare('UPDATE associates SET document_type=?,document_number=?,first_name=?,last_name=?,email=?,phone=?,company_id=? WHERE id=?');$q->execute([clean($v['documentType']??'')?:'CC',$document,$first,$last,clean($v['email']??'')?:null,clean($v['phone']??'')?:null,$companyId?:null,$id]);if(!$q->rowCount()&&!$db->query('SELECT id FROM associates WHERE id='.(int)$id)->fetchColumn())throw new RuntimeException('El asociado no existe.');
+            $extra=associate_extra_fields($v);$q=$db->prepare('UPDATE associates SET document_type=?,document_number=?,first_name=?,last_name=?,email=?,phone=?,company_id=?,birth_date=?,address=?,job_title=?,affiliation_date=COALESCE(?,affiliation_date),profile_json=? WHERE id=?');$q->execute([clean($v['documentType']??'')?:'CC',$document,$first,$last,clean($v['email']??'')?:null,clean($v['phone']??'')?:null,$companyId?:null,$extra['birth_date'],$extra['address'],$extra['job_title'],$extra['affiliation_date'],$extra['profile_json'],$id]);if(!$q->rowCount()&&!$db->query('SELECT id FROM associates WHERE id='.(int)$id)->fetchColumn())throw new RuntimeException('El asociado no existe.');
             $q=$db->prepare('INSERT INTO associate_events(associate_id,event_type,title,description,created_by) VALUES (? ,"actualizacion","Datos actualizados","La Superadmin aprobó la actualización de datos.",?)');$q->execute([$id,$reviewerId]);audit($db,$reviewerId,'asociado',$id,'actualizar_aprobado',$document);return ['entity'=>'asociado','id'=>$id];
         case 'associate_retire':
             $id=(int)($v['id']??0);if(!$id)throw new RuntimeException('El asociado no existe.');$q=$db->prepare('UPDATE associates SET status="retirado" WHERE id=? AND status="activo"');$q->execute([$id]);if(!$q->rowCount())throw new RuntimeException('El asociado ya fue retirado o no existe.');$q=$db->prepare('INSERT INTO associate_events(associate_id,event_type,title,description,created_by) VALUES (? ,"retiro","Asociado retirado","La Superadmin autorizó el retiro del asociado.",?)');$q->execute([$id,$reviewerId]);audit($db,$reviewerId,'asociado',$id,'retirar_aprobado','');return ['entity'=>'asociado','id'=>$id];
@@ -407,7 +681,9 @@ function apply_approved_change(PDO $db, int $requesterId, int $reviewerId, strin
             if ($amount > max(0,$balance['aportes']) * 5) throw new RuntimeException('El monto solicitado supera el cupo máximo de cinco veces los aportes.');
             // Preserve pending requests created before payment metadata was introduced.
             $terms=array_key_exists('payment_method',$v)?credit_terms($v):['payment_method'=>null,'priority'=>'normal'];
-            $q = $db->prepare('INSERT INTO credit_applications(associate_id,product_id,requested_amount,requested_term_months,purpose,credit_channel,payment_method,priority,created_by) VALUES(?,?,?,?,?,?,?,?,?)'); $q->execute([$associate,$product,$amount,$term,substr(clean($v['purpose'] ?? ''),0,255),$channel,$terms['payment_method'],$terms['priority'],$requesterId]);
+            // Solicitudes en cola antes de la cuenta de destino conservan su "destino" en texto.
+            $account=array_key_exists('disbursement_account_number',$v)?credit_disbursement_account($v):['disbursement_bank'=>null,'disbursement_account_type'=>null,'disbursement_account_number'=>null,'disbursement_holder_name'=>null,'disbursement_holder_document'=>null];
+            $q = $db->prepare('INSERT INTO credit_applications(associate_id,product_id,requested_amount,requested_term_months,purpose,credit_channel,payment_method,priority,created_by,disbursement_bank,disbursement_account_type,disbursement_account_number,disbursement_holder_name,disbursement_holder_document) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)'); $q->execute([$associate,$product,$amount,$term,substr(clean($v['purpose'] ?? ''),0,255),$channel,$terms['payment_method'],$terms['priority'],$requesterId,...array_values($account)]);
             $id = (int) $db->lastInsertId(); audit($db,$reviewerId,'credito',$id,'solicitar_aprobado','Solicitud'); return ['entity'=>'credito','id'=>$id];
         case 'credit_decision':
             $id=(int)($v['id']??0); $status=clean($v['status']??''); if (!$id || !in_array($status,['aprobada','rechazada'],true)) throw new RuntimeException('Decisión de crédito inválida.');
@@ -429,17 +705,22 @@ function apply_approved_change(PDO $db, int $requesterId, int $reviewerId, strin
             $doc=substr(clean($v['document_number']??''),0,50);$first=substr(clean($v['first_name']??''),0,100);$last=substr(clean($v['last_name']??''),0,100);if(!$doc||!$first||!$last)throw new RuntimeException('Datos de afiliación incompletos.');
             $key=normalize_document_number($doc);$q=$db->query('SELECT document_number,status FROM associates');foreach($q->fetchAll() as $existing){if(normalize_document_number((string)$existing['document_number'])===$key&&$existing['status']!=='retirado')throw new RuntimeException('Esta persona ya está registrada en FEGCON y todavía no ha sido retirada.');}
             $q=$db->query('SELECT document_number FROM affiliation_requests WHERE status="en_revision"');foreach($q->fetchAll(PDO::FETCH_COLUMN) as $existing){if(normalize_document_number((string)$existing)===$key)throw new RuntimeException('Ya existe una solicitud pendiente para este documento.');}
-            $q=$db->prepare('INSERT INTO affiliation_requests(document_number,first_name,last_name,email,phone,company_name,documents_status,created_by) VALUES(?,?,?,?,?,?,?,?)');$q->execute([$doc,$first,$last,substr(clean($v['email']??''),0,190),substr(clean($v['phone']??''),0,50),substr(clean($v['company']??''),0,190),clean($v['documents_status']??'pendientes')==='completos'?'completos':'pendientes',$requesterId]);
-            $id=(int)$db->lastInsertId();audit($db,$reviewerId,'afiliacion',$id,'crear_aprobado',$doc);return ['entity'=>'afiliacion','id'=>$id];
+            $id=insert_affiliation_request($db,$v,$requesterId);audit($db,$reviewerId,'afiliacion',$id,'crear_aprobado',$doc);return ['entity'=>'afiliacion','id'=>$id];
+        case 'affiliation_documents':
+            $id=(int)($v['id']??0);if(!$id)throw new RuntimeException('Selecciona la solicitud de afiliación.');update_affiliation_documents($db,$id,$v['documents_received']??[],$reviewerId);return ['entity'=>'afiliacion','id'=>$id];
+        case 'affiliation_document_file_create':
+            $id=(int)($v['document_id']??0);$q=$db->prepare('SELECT storage_key,affiliation_request_id,requirement_id FROM affiliation_document_files WHERE id=? AND status="pendiente"');$q->execute([$id]);$file=$q->fetch();if(!$file||!is_file(private_document_path((string)$file['storage_key'])))throw new RuntimeException('El escaneo privado ya no está disponible para revisión.');$q=$db->prepare('UPDATE affiliation_document_files SET status="custodiado",reviewed_by=?,reviewed_at=NOW() WHERE id=? AND status="pendiente"');$q->execute([$reviewerId,$id]);if(!$q->rowCount())throw new RuntimeException('El escaneo ya fue atendido o no existe.');mark_affiliation_document_received($db,(int)$file['affiliation_request_id'],(int)$file['requirement_id'],$reviewerId);audit($db,$reviewerId,'documento_afiliacion',$id,'custodiar_aprobado',substr(clean($v['label']??''),0,120));return ['entity'=>'documento_afiliacion','id'=>$id];
         case 'affiliation_decision':
             $id=(int)($v['id']??0);$status=clean($v['status']??'');if(!$id||!in_array($status,['aprobada','rechazada'],true))throw new RuntimeException('Decisión de afiliación inválida.');
             $q=$db->prepare('SELECT * FROM affiliation_requests WHERE id=? FOR UPDATE');$q->execute([$id]);$r=$q->fetch();if(!$r||$r['status']!=='en_revision')throw new RuntimeException('La solicitud ya fue procesada.');
             if($status==='aprobada'){
+                $missingDocuments=affiliation_missing_documents($db,$r);if($missingDocuments)throw new RuntimeException('No se puede aprobar: faltan documentos obligatorios ('.implode(', ',$missingDocuments).'). Márcalos como recibidos antes de aprobar.');
                 $key=normalize_document_number((string)$r['document_number']);$existingAssociate=null;$q=$db->query('SELECT * FROM associates');foreach($q->fetchAll() as $candidate){if(normalize_document_number((string)$candidate['document_number'])===$key){$existingAssociate=$candidate;break;}}
                 if($existingAssociate&&$existingAssociate['status']!=='retirado')throw new RuntimeException('No se puede aprobar: la persona todavía figura como asociada.');
                 $companyId=null;if($r['company_name']){$q=$db->prepare('SELECT id FROM companies WHERE name=?');$q->execute([$r['company_name']]);$companyId=$q->fetchColumn();if(!$companyId){$q=$db->prepare('INSERT INTO companies(name) VALUES(?)');$q->execute([$r['company_name']]);$companyId=(int)$db->lastInsertId();}}
                 if($existingAssociate){$associateId=(int)$existingAssociate['id'];$q=$db->prepare('UPDATE associates SET document_number=?,first_name=?,last_name=?,email=?,phone=?,company_id=?,status="activo",affiliation_date=CURDATE() WHERE id=? AND status="retirado"');$q->execute([$r['document_number'],$r['first_name'],$r['last_name'],$r['email']?:null,$r['phone']?:null,$companyId?:null,$associateId]);if(!$q->rowCount())throw new RuntimeException('No se pudo reactivar el registro del asociado.');$q=$db->prepare('INSERT INTO associate_events(associate_id,event_type,title,description,created_by) VALUES(?,"reingreso","Asociado reingresado","Reingresó mediante una nueva afiliación aprobada. El historial anterior se conservó.",?)');$q->execute([$associateId,$reviewerId]);}
                 else{$q=$db->prepare('INSERT INTO associates(document_number,first_name,last_name,email,phone,company_id,status,affiliation_date) VALUES(?,?,?,?,?,? ,"activo",CURDATE())');$q->execute([$r['document_number'],$r['first_name'],$r['last_name'],$r['email']?:null,$r['phone']?:null,$companyId?:null]);$associateId=(int)$db->lastInsertId();$q=$db->prepare('INSERT INTO associate_events(associate_id,event_type,title,description,created_by) VALUES(?,"registro","Registro aprobado","El registro fue revisado y aprobado.",?)');$q->execute([$associateId,$reviewerId]);}
+                $q=$db->prepare('UPDATE associates SET birth_date=COALESCE(?,birth_date),address=COALESCE(?,address),job_title=COALESCE(?,job_title),profile_json=COALESCE(?,profile_json) WHERE id=?');$q->execute([$r['birth_date']??null,$r['address']??null,$r['job_title']??null,$r['profile_json']??null,$associateId]);
             }
             $q=$db->prepare('UPDATE affiliation_requests SET status=?,reviewed_by=?,reviewed_at=NOW() WHERE id=?');$q->execute([$status,$reviewerId,$id]);audit($db,$reviewerId,'afiliacion',$id,$status,'Decisión aprobada');return ['entity'=>'afiliacion','id'=>$id];
         case 'payment_create':
@@ -482,6 +763,41 @@ function history_rows(PDO $db, string $selectSql, string $alias, string $orderSq
     $statement = $db->prepare($sql);
     $statement->execute($params);
     return $statement->fetchAll();
+}
+
+/** Archivos con declaración de salud (Ley 1581 de 2012, art. 5). Mismos nombres que lib/promissory-documents.ts. */
+function sensitive_promissory_label(string $label): bool {
+    return in_array($label, ['Solicitud individual de seguro de vida grupo (AXA Colpatria)', 'Expediente completo (todos los formatos en un archivo)'], true);
+}
+
+/** Frecuencia, costos y codeudores que piden los formatos. Mismas reglas que lib/credit-form-data.ts. */
+function credit_form_data(PDO $db, array $v): array {
+    $q = $db->prepare('SELECT c.requested_amount,a.document_number FROM credit_applications c JOIN associates a ON a.id=c.associate_id WHERE c.id=?');
+    $q->execute([(int)($v['id'] ?? 0)]); $credit = $q->fetch();
+    if (!$credit) throw new RuntimeException('El crédito no existe.');
+    $frequency = clean($v['payment_frequency'] ?? '');
+    if (!in_array($frequency, ['', 'mensual', 'quincenal'], true)) throw new RuntimeException('Selecciona una frecuencia de descuento válida.');
+    $fees = [];
+    foreach (['guarantee_fee' => 'la garantía FRG', 'bureau_fee' => 'Datacrédito'] as $key => $label) {
+        $raw = $v[$key] ?? null;
+        if ($raw === null || (is_string($raw) && trim($raw) === '')) { $fees[$key] = null; continue; }
+        if (!is_numeric($raw) || !is_finite((float)$raw) || (float)$raw < 0) throw new RuntimeException('El valor de ' . $label . ' debe ser cero o positivo.');
+        $fees[$key] = round((float)$raw, 2);
+    }
+    if ((float)$fees['guarantee_fee'] + (float)$fees['bureau_fee'] >= (float)$credit['requested_amount']) throw new RuntimeException('Los costos no pueden igualar ni superar el valor del crédito.');
+    $cosigners = []; $seen = [normalize_document_number((string)$credit['document_number'])];
+    foreach (is_array($v['cosigners'] ?? null) ? $v['cosigners'] : [] as $entry) {
+        if (!is_array($entry)) continue;
+        $person = [];
+        foreach (['name' => 160, 'document' => 50, 'phone' => 50, 'address' => 255, 'company' => 190, 'email' => 190] as $key => $max) $person[$key] = profile_text($entry[$key] ?? '', $max);
+        if (implode('', $person) === '') continue;
+        if ($person['name'] === '' || $person['document'] === '' || $person['phone'] === '' || $person['address'] === '') throw new RuntimeException('Completa nombre, cédula, teléfono y dirección de cada codeudor.');
+        $documentKey = normalize_document_number($person['document']);
+        if (in_array($documentKey, $seen, true)) throw new RuntimeException('El codeudor debe ser una persona distinta del asociado y del otro codeudor.');
+        $seen[] = $documentKey; $cosigners[] = $person;
+    }
+    if (count($cosigners) > 2) throw new RuntimeException('El pagaré admite máximo dos codeudores.');
+    return ['payment_frequency' => $frequency ?: null, 'guarantee_fee' => $fees['guarantee_fee'], 'bureau_fee' => $fees['bureau_fee'], 'cosigners_json' => $cosigners ? json_encode($cosigners, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : null];
 }
 
 function credit_terms(array $v): array {

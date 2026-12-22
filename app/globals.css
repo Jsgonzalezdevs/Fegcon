@@ -363,7 +363,7 @@ body { font-size:15px; line-height:1.55; letter-spacing:0; }
 /* Executive review polish: concise navigation, visible indicators and progressive setup. */
 .superadmin-page>.page-heading { margin-bottom:18px; }
 .superadmin-page>.page-heading h1 { font-size:clamp(30px,3vw,38px); }
-.admin-tabs-complete { grid-template-columns:repeat(8,minmax(0,1fr)); gap:5px; padding:7px; margin-bottom:17px; }
+.admin-tabs-complete { grid-template-columns:repeat(9,minmax(0,1fr)); gap:5px; padding:7px; margin-bottom:17px; }
 .admin-tabs-complete button { min-height:54px; justify-content:center; gap:8px; padding:8px; }
 .admin-tabs-complete .admin-tab-icon { width:30px; height:30px; border-radius:9px; }
 .admin-tabs-complete .admin-tab-copy { display:block; }
@@ -426,7 +426,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .page .violet-button { box-shadow:0 5px 13px rgba(66,38,83,.14); }
 .page .violet-button:hover { box-shadow:0 8px 17px rgba(66,38,83,.2); }
 @media (max-width:1250px) {
-  .admin-tabs-complete { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .admin-tabs-complete { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .admin-welcome { grid-template-columns:minmax(0,1fr) 155px; }
   .admin-welcome>.violet-button { grid-column:1/-1; justify-self:start; }
 }

@@ -1,6 +1,6 @@
 # Gestión FEGCON
 
-Aplicación interna para gestionar asociados, afiliaciones, aportes, solicitudes de crédito, cartera, pagos, pagarés y relaciones de cobro. La interfaz se sirve como archivos estáticos y las operaciones usan PHP y MySQL del cPanel.
+Aplicación interna para gestionar asociados, afiliaciones, aportes, solicitudes de crédito, cartera, pagos, pagarés, relaciones de cobro y recordatorios de cartera por WhatsApp. La interfaz se sirve como archivos estáticos y las operaciones usan PHP y MySQL del cPanel.
 
 ## Datos iniciales
 
@@ -46,5 +46,7 @@ Para revisar únicamente la interfaz sin una base conectada, inicia `npx vite --
 En la pantalla de acceso puedes usar **usuario `demo` y contraseña `demo`**.
 
 La demo contiene asociados, ahorros, créditos, pagarés, cartera, pagos, empresas y nómina ficticios. Sus operaciones se simulan en el navegador; no crea una cuenta en PHP/MySQL y no modifica la base operativa. Los cambios permanecen guardados en ese navegador al cerrar sesión. Desde el aviso puedes descargar un respaldo JSON, restaurar uno o restablecer los ejemplos.
+
+El módulo **WhatsApp de cobros** consulta cartera y cuotas abiertas, administra autorización de contacto, personaliza recordatorios con vencimiento y saldo, y abre enlaces `wa.me` para revisión y envío manual. El enlace no envía mensajes en segundo plano; registra únicamente que se abrió el chat.
 
 Los soportes se simulan guardando solo su nombre y metadatos; no se envía ni se conserva su contenido. Los CSV descargados desde la demo llevan `DEMO` en el nombre. Consulta [Modo de demostración](docs/MODO-DEMO.md) para conocer su alcance y verificación.

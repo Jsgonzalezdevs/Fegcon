@@ -1,0 +1,1 @@
+import{S as e,T as t}from"./index-De2r_WTz.js";function n(n,r=e()){return t(r)?`#demo-document`:n}export{n as t};

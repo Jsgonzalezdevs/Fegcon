@@ -1,6 +1,16 @@
 "use client";
 
 import { AssociateActivity } from "./associate-activity";
+import { AssociateProfileSummary } from "./associate-profile-fields";
+import {
+  ageOn,
+  birthdayFilterLabels,
+  birthdayLabel,
+  formatDate,
+  missingRequiredData,
+  type BirthdayFilter,
+} from "@/lib/associate-profile";
+import { downloadCsv } from "@/lib/csv";
 
 import { apiFetch } from "@/lib/fegcon-api";
 
@@ -117,7 +127,11 @@ export function Associates({
   loading,
   error,
   onRetry,
+  birthday = "",
+  onBirthdayChange,
 }: {
+  birthday?: BirthdayFilter;
+  onBirthdayChange?: (value: BirthdayFilter) => void;
   data: Associate[];
   role: string;
   onOpen: (associate: Associate) => void;
@@ -157,6 +171,45 @@ export function Associates({
             />
           </div>
           <div className="flex items-center gap-2">
+            {onBirthdayChange && (
+              <select
+                aria-label="Filtrar por cumpleaños"
+                className="rounded-md border p-2"
+                value={birthday}
+                onChange={(event) =>
+                  onBirthdayChange(event.target.value as BirthdayFilter)
+                }
+              >
+                <option value="">Todos los asociados</option>
+                {Object.entries(birthdayFilterLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    🎂 {label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {birthday && !loading && !error && data.length > 0 && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  downloadCsv(
+                    "cumpleanos",
+                    ["Asociado", "Documento", "Cumpleaños", "Edad", "Celular", "Correo", "Empresa"],
+                    data.map((associate) => [
+                      associate.name,
+                      associate.document,
+                      birthdayLabel(associate.birthDate),
+                      String(ageOn(associate.birthDate) ?? ""),
+                      associate.phone,
+                      associate.email,
+                      associate.company,
+                    ]),
+                  )
+                }
+              >
+                Descargar CSV
+              </Button>
+            )}
             <small>{loading || error ? "" : `${data.length} registros`}</small>
             <Button variant="outline" onClick={onRetry} disabled={loading}>
               {loading ? "Consultando…" : "Actualizar"}
@@ -186,7 +239,7 @@ export function Associates({
                 <TableHead>Asociado</TableHead>
                 <TableHead>Empresa</TableHead>
                 <TableHead>Estado</TableHead>
-                <TableHead>Registro</TableHead>
+                <TableHead>{birthday ? "Cumpleaños" : "Registro"}</TableHead>
                 {canManage && <TableHead>Acciones</TableHead>}
               </TableRow>
             </TableHeader>
@@ -214,7 +267,7 @@ export function Associates({
                     <StatusFor value={associate.status} />
                   </TableCell>
                   <TableCell className="text-slate-500">
-                    {associate.updated}
+                    {birthday ? birthdayLabel(associate.birthDate) : associate.updated}
                   </TableCell>
                   {canManage && (
                     <TableCell>
@@ -242,13 +295,21 @@ export function Associates({
           </Table>
         ) : (
           <div className="empty-state">
-            <b>{query ? "No hay coincidencias" : "El directorio está vacío"}</b>
+            <b>
+              {birthday
+                ? "Nadie cumple años en este período"
+                : query
+                  ? "No hay coincidencias"
+                  : "El directorio está vacío"}
+            </b>
             <small>
-              {query
-                ? "Prueba con otro nombre, documento o empresa."
-                : "El directorio se completará con las primeras afiliaciones."}
+              {birthday
+                ? "Solo aparecen asociados activos con fecha de nacimiento registrada."
+                : query
+                  ? "Prueba con otro nombre, documento o empresa."
+                  : "El directorio se completará con las primeras afiliaciones."}
             </small>
-            {!query && canManage && (
+            {!query && !birthday && canManage && (
               <Button onClick={onNew} className="violet-button">
                 <Plus />
                 Registrar asociado
@@ -344,6 +405,7 @@ export function Record({
             ? `Solicitud #${row.credit_application_id}`
             : "Sin solicitud asociada",
           new Date(row.created_at).toLocaleDateString("es-CO"),
+          `${Number(row.document_count) || 0} archivo(s)`,
           row.status,
         ]);
       setRecords({
@@ -422,9 +484,33 @@ export function Record({
               ["Correo electrónico", associate.email || "Sin registrar"],
               ["Celular", associate.phone || "Sin registrar"],
               ["Empresa", associate.company],
+              ["Cargo", associate.jobTitle || "Sin registrar"],
               ["Documento", associate.document],
+              [
+                "Fecha de nacimiento",
+                associate.birthDate
+                  ? `${formatDate(associate.birthDate)} · ${ageOn(associate.birthDate)} años`
+                  : "Sin registrar",
+              ],
+              ["Cumpleaños", birthdayLabel(associate.birthDate)],
+              ["Dirección", associate.address || "Sin registrar"],
               ["Estado", associate.status],
+              [
+                "Ingreso al fondo",
+                associate.affiliationDate
+                  ? formatDate(associate.affiliationDate)
+                  : "Sin registrar",
+              ],
               ["Fecha de registro", associate.updated],
+              [
+                "Formato de afiliación",
+                (() => {
+                  const missing = missingRequiredData(associate, associate.profile);
+                  return missing.length
+                    ? `Incompleto · faltan ${missing.length} datos (usa Editar)`
+                    : "Completo";
+                })(),
+              ],
             ].map(([label, value]) => (
               <span key={label}>
                 <small>{label}</small>
@@ -464,6 +550,7 @@ export function Record({
               <p>Tu perfil tiene acceso a los datos personales del asociado.</p>
             )}
           </div>
+          <AssociateProfileSummary profile={associate.profile} />
         </section>
       ) : error ? (
         <div className="empty-state">
@@ -487,7 +574,7 @@ export function Record({
       ) : (
         <RecordTable
           loading={loading}
-          headers={["Número", "Solicitud", "Registro", "Estado"]}
+          headers={["Número", "Solicitud", "Registro", "Documentos", "Estado"]}
           rows={records.notes}
         />
       )}

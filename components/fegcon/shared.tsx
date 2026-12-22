@@ -19,6 +19,7 @@ import {
   FileText,
   HandCoins,
   LayoutDashboard,
+  MessageCircle,
   ReceiptText,
   Users,
   WalletCards,
@@ -26,6 +27,7 @@ import {
 import { createContext, useContext, type ReactNode } from "react";
 
 import { type ModuleView } from "@/components/fegcon/module-guide";
+import { parseProfile, type AssociateProfile } from "@/lib/associate-profile";
 
 export type View = ModuleView;
 export type Associate = {
@@ -39,6 +41,11 @@ export type Associate = {
   phone: string;
   status: "Activo" | "Pendiente" | "Retirado";
   updated: string;
+  birthDate: string;
+  address: string;
+  jobTitle: string;
+  affiliationDate: string;
+  profile: AssociateProfile;
 };
 export const PermissionContext = createContext<SessionUser["permissions"]>({});
 export function useCapability(
@@ -79,6 +86,7 @@ export const nav: { label: string; items: Nav[] }[] = [
       { id: "cartera", label: "Cartera", icon: ReceiptText },
       { id: "cobros", label: "Cobros", icon: Banknote },
       { id: "pagos", label: "Pagos", icon: CreditCard },
+      { id: "whatsapp", label: "WhatsApp de cobros", icon: MessageCircle },
     ],
   },
   {
@@ -101,6 +109,7 @@ export const titles: Record<View, string> = {
   cobros: "Cobros",
   convenios: "Convenios",
   pagos: "Pagos",
+  whatsapp: "WhatsApp de cobros",
   reportes: "Reportes",
   configuracion: "Reglas y solicitudes",
   administracion: "Centro de control",
@@ -121,6 +130,7 @@ export const viewModules: Partial<Record<View, string>> = {
   cobros: "payroll",
   convenios: "convenios",
   pagos: "payments",
+  whatsapp: "whatsapp",
   reportes: "reports",
   configuracion: "rules",
   mis_solicitudes: "approvals",
@@ -242,4 +252,30 @@ export function IconButton({
       {children}
     </button>
   );
+}
+
+/** Convierte una fila del API de asociados al modelo de la interfaz. */
+export function associateFromApi(a: ApiJson): Associate {
+  return {
+    id: Number(a.id),
+    name: `${a.first_name ?? a.firstName} ${a.last_name ?? a.lastName}`,
+    firstName: a.first_name ?? a.firstName ?? "",
+    lastName: a.last_name ?? a.lastName ?? "",
+    document: a.document_number ?? a.documentNumber ?? "",
+    company: a.company || "Sin empresa asignada",
+    email: a.email || "",
+    phone: a.phone || "",
+    status:
+      (a.status ?? "activo") === "activo"
+        ? "Activo"
+        : a.status === "retirado"
+          ? "Retirado"
+          : "Pendiente",
+    updated: new Date(a.created_at ?? Date.now()).toLocaleDateString("es-CO"),
+    birthDate: a.birth_date || "",
+    address: a.address || "",
+    jobTitle: a.job_title || "",
+    affiliationDate: a.affiliation_date ? String(a.affiliation_date).slice(0, 10) : "",
+    profile: parseProfile(a.profile),
+  };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { parseProfile, profileText } from "@/lib/associate-profile";
 import { privateDocumentHref } from "@/lib/private-document";
 
 import { apiFetch } from "@/lib/fegcon-api";
@@ -32,17 +33,26 @@ import {
   ChevronRight,
   ClipboardList,
   CreditCard,
+  FileCheck2,
   FileText,
   LayoutDashboard,
   Settings,
   ShieldCheck,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 
 import { RolePermissionsPanel, UsersPanel } from "@/components/fegcon/access";
 import { Heading } from "@/components/fegcon/associates";
 import { CompaniesPanel } from "@/components/fegcon/companies";
+import { cosignerText, parseCosigners } from "@/lib/credit-form-data";
+import { AffiliationRequirementsPanel } from "@/components/fegcon/affiliation-requirements";
 import {
   ApiJson,
   money,
@@ -54,9 +64,9 @@ import {
 
 const defaultPolicyCopy = {
   savings: "30% · Ahorro a la vista\nDisponibilidad inmediata para el asociado.\n\n70% · Aportes\nBase para calcular el cupo de crédito: 3, 4 o 5 veces este saldo, según evaluación de la solicitud.",
-  credit: "Tasa: 2% mensual fija, aplicada al saldo pendiente.\n\nPlazo: de 1 a 60 meses.\n\nLibranza: dos últimos desprendibles de pago y certificación laboral.\n\nIndependiente: declaración de renta y uno o dos codeudores, según el monto evaluado en cada solicitud.",
+  credit: "Tasa: 2% mensual fija, aplicada al saldo pendiente.\n\nPlazo: de 1 a 60 meses.\n\nLibranza: dos últimos desprendibles de pago y certificación laboral.\n\nIndependiente: declaración de renta y uno o dos codeudores, según el monto evaluado en cada solicitud.\n\nCostos: la garantía FRG y Datacrédito se restan del desembolso; no cambian la deuda ni las cuotas.",
   collections: "El fondo cobra aportes y cuotas a cada asociado quincenal o mensualmente. Prepara la relación y envíala por WhatsApp desde el canal habitual.\n\nLas relaciones de libranza se preparan para los días 10 y 20 e incluyen aportes, cuotas de crédito y convenios cuando aplique.\n\nEnvío manual: FEGCON todavía no tiene una integración de WhatsApp conectada. El sistema no envía mensajes por su cuenta.",
-  documents: "FEGCON conserva aproximadamente siete documentos por crédito. Se escanean y se guardan en la carpeta digital del asociado; sus nombres y la política exacta de copias aún deben definirse.",
+  documents: "FEGCON conserva diez formatos firmados por cada pagaré, todos obligatorios. Se escanean y se guardan bajo custodia privada; en Pagarés → Ver documentos aparece cuáles faltan.\n\nCopias: el fondo conserva el original físico firmado, porque el pagaré se cobra con el original, y sube el escaneo al sistema.\n\nEl seguro de vida trae datos de salud: solo el Superadmin puede descargarlo.",
   roles: "Supervisor: puede acceder a los módulos y acciones que se habiliten para su perfil.\n\nSuperadmin: mantiene acceso completo a la operación, las cuentas y la configuración.",
 };
 
@@ -82,6 +92,8 @@ export function BusinessRulesPanel({
   const [copySaving, setCopySaving] = useState(false);
   const [copyNotice, setCopyNotice] = useState("");
   const [copyError, setCopyError] = useState("");
+  const copyLoaded = useRef(false);
+  const canEdit = role === "superadmin";
   const load = useCallback(async (preferredMonth?: string) => {
     setLoading(true);
     setError("");
@@ -92,6 +104,12 @@ export function BusinessRulesPanel({
       const data = await readJson(response);
       if (!response.ok)
         throw new Error(data.error || "No fue posible consultar las reglas.");
+      if (!copyLoaded.current) {
+        copyLoaded.current = true;
+        const stored = data.rules?.policy_copy;
+        if (stored && typeof stored === "object")
+          setPolicyCopy({ ...defaultPolicyCopy, ...stored });
+      }
       const rule = data.rules?.late_interest;
       if (rule) {
         const history = rule.history || [];
@@ -117,8 +135,11 @@ export function BusinessRulesPanel({
           ? reason.message
           : "No fue posible consultar las reglas.",
       );
+      if (!copyLoaded.current)
+        setCopyError("No fue posible cargar los textos configurados.");
     } finally {
       setLoading(false);
+      setCopyLoading(false);
     }
   }, []);
   useEffect(() => {
@@ -127,22 +148,8 @@ export function BusinessRulesPanel({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
-  useEffect(() => {
-    let active = true;
-    void apiFetch("/api/?action=settings", { credentials: "same-origin" })
-      .then(readJson)
-      .then((data) => {
-        if (active && data.settings?.policy_copy)
-          setPolicyCopy({ ...defaultPolicyCopy, ...data.settings.policy_copy });
-      })
-      .catch(() => {
-        if (active) setCopyError("No fue posible cargar los textos configurados.");
-      })
-      .finally(() => { if (active) setCopyLoading(false); });
-    return () => { active = false; };
-  }, []);
-  const savePolicyCopy = async (event: FormEvent) => {
-    event.preventDefault();
+  const savePolicyCopy = async () => {
+    if (!canEdit || copySaving) return;
     setCopySaving(true); setCopyError(""); setCopyNotice("");
     try {
       const response = await apiFetch("/api/?action=settings", {
@@ -196,20 +203,20 @@ export function BusinessRulesPanel({
           text="Edita aquí los textos informativos que consulta el equipo."
         />
       )}
-      <form onSubmit={savePolicyCopy}>
+      <div>
       <section className="data-panel">
         <div className="table-tools">
           <b>Ahorros y aportes</b>
           <small>Información editable para el equipo</small>
         </div>
-        <div className="p-6"><Textarea aria-label="Texto de ahorros y aportes" value={policyCopy.savings} disabled={copyLoading || role !== "superadmin"} onChange={(event) => setPolicyCopy({ ...policyCopy, savings: event.target.value })} rows={5} /></div>
+        <div className="p-6"><Textarea aria-label="Texto de ahorros y aportes" value={policyCopy.savings} readOnly={!canEdit} disabled={copyLoading} onChange={(event) => setPolicyCopy({ ...policyCopy, savings: event.target.value })} rows={5} /></div>
       </section>
       <section className="data-panel mt-6">
         <div className="table-tools">
           <b>Crédito de libre inversión</b>
           <small>Condiciones informativas</small>
         </div>
-        <div className="p-6"><Textarea aria-label="Texto de crédito" value={policyCopy.credit} disabled={copyLoading || role !== "superadmin"} onChange={(event) => setPolicyCopy({ ...policyCopy, credit: event.target.value })} rows={6} /></div>
+        <div className="p-6"><Textarea aria-label="Texto de crédito" value={policyCopy.credit} readOnly={!canEdit} disabled={copyLoading} onChange={(event) => setPolicyCopy({ ...policyCopy, credit: event.target.value })} rows={6} /></div>
       </section>
       <section className="data-panel mt-6">
         <div className="table-tools">
@@ -220,7 +227,11 @@ export function BusinessRulesPanel({
             </small>
           </div>
           {!loading && (
-            <Button variant="outline" onClick={() => void load()}>
+            <Button
+              variant="outline"
+              type="button"
+              onClick={() => void load(month || undefined)}
+            >
               Actualizar
             </Button>
           )}
@@ -232,7 +243,7 @@ export function BusinessRulesPanel({
               {error}
             </div>
           )}
-          {role === "superadmin" ? (
+          {canEdit ? (
             <form
               onSubmit={saveRate}
               className="mt-4 flex flex-wrap items-end gap-3"
@@ -327,25 +338,25 @@ export function BusinessRulesPanel({
           <b>Cobros y recaudo</b>
           <small>Reglas de periodicidad y envío</small>
         </div>
-        <div className="p-6"><Textarea aria-label="Texto de cobros y recaudo" value={policyCopy.collections} disabled={copyLoading || role !== "superadmin"} onChange={(event) => setPolicyCopy({ ...policyCopy, collections: event.target.value })} rows={6} /></div>
+        <div className="p-6"><Textarea aria-label="Texto de cobros y recaudo" value={policyCopy.collections} readOnly={!canEdit} disabled={copyLoading} onChange={(event) => setPolicyCopy({ ...policyCopy, collections: event.target.value })} rows={6} /></div>
       </section>
       <section className="data-panel mt-6">
         <div className="table-tools">
           <b>Pagarés y documentos</b>
           <small>Expediente digital por asociado</small>
         </div>
-        <div className="p-6"><Textarea aria-label="Texto de pagarés y documentos" value={policyCopy.documents} disabled={copyLoading || role !== "superadmin"} onChange={(event) => setPolicyCopy({ ...policyCopy, documents: event.target.value })} rows={4} /></div>
+        <div className="p-6"><Textarea aria-label="Texto de pagarés y documentos" value={policyCopy.documents} readOnly={!canEdit} disabled={copyLoading} onChange={(event) => setPolicyCopy({ ...policyCopy, documents: event.target.value })} rows={4} /></div>
       </section>
       <section className="data-panel mt-6">
         <div className="table-tools">
           <b>Perfiles de acceso</b>
           <small>Permisos ajustables desde el Centro de control</small>
         </div>
-        <div className="p-6"><Textarea aria-label="Texto de perfiles de acceso" value={policyCopy.roles} disabled={copyLoading || role !== "superadmin"} onChange={(event) => setPolicyCopy({ ...policyCopy, roles: event.target.value })} rows={4} /></div>
+        <div className="p-6"><Textarea aria-label="Texto de perfiles de acceso" value={policyCopy.roles} readOnly={!canEdit} disabled={copyLoading} onChange={(event) => setPolicyCopy({ ...policyCopy, roles: event.target.value })} rows={4} /></div>
       </section>
-      {role === "superadmin" && <div className="mt-4 flex items-center gap-3"><Button className="violet-button" type="submit" disabled={copyLoading || copySaving}>{copySaving ? "Guardando…" : "Guardar textos"}</Button>{copyNotice && <small role="status">{copyNotice}</small>}</div>}
+      {canEdit && <div className="mt-4 flex items-center gap-3"><Button className="violet-button" type="button" onClick={() => void savePolicyCopy()} disabled={copyLoading || copySaving}>{copySaving ? "Guardando…" : "Guardar textos"}</Button>{copyNotice && <small role="status">{copyNotice}</small>}</div>}
       {copyError && <div className="auth-error mt-3" role="alert">{copyError}</div>}
-      </form>
+      </div>
     </div>
   );
 }
@@ -356,6 +367,7 @@ export type AdminSection =
   | "usuarios"
   | "permisos"
   | "empresas"
+  | "requisitos"
   | "reglas"
   | "organizacion"
   | "auditoria";
@@ -394,6 +406,12 @@ export const adminSections: {
     label: "Empresas",
     help: "Convenios de libranza",
     icon: Building2,
+  },
+  {
+    id: "requisitos",
+    label: "Requisitos de afiliación",
+    help: "Documentos para nuevos asociados",
+    icon: FileCheck2,
   },
   {
     id: "reglas",
@@ -467,6 +485,9 @@ export function SuperadminHub({
       {section === "permisos" && <RolePermissionsPanel csrf={csrf} />}
       {section === "empresas" && (
         <CompaniesPanel csrf={csrf} role="superadmin" go={go} />
+      )}
+      {section === "requisitos" && (
+        <AffiliationRequirementsPanel csrf={csrf} />
       )}
       {section === "reglas" && (
         <BusinessRulesPanel csrf={csrf} role="superadmin" embedded />
@@ -648,7 +669,7 @@ export function AdminOverview({
       link: "Completar datos",
     },
     {
-      label: "Crear acceso del Operador",
+      label: "Crear acceso del Supervisor",
       detail: summary.operators
         ? `${summary.operators} cuenta${summary.operators === 1 ? "" : "s"} activa${summary.operators === 1 ? "" : "s"}`
         : "Crea el acceso de quien apoyará la operación diaria.",
@@ -1085,6 +1106,7 @@ export type ApprovalDecision = {
 
 export const approvalOperationNames: Record<string, string> = {
   credit_terms: "Forma de pago y prioridad de crédito",
+  credit_form_data: "Costos y codeudores de crédito",
   associate_charge_create: "Cobro individual",
   associate_charge_status: "Estado de cobro individual",
   associate_benefit_create: "Uso de convenio, compra o beneficio",
@@ -1100,6 +1122,8 @@ export const approvalOperationNames: Record<string, string> = {
   credit_decision: "Decisión sobre crédito",
   affiliation_create: "Nueva afiliación",
   affiliation_decision: "Decisión sobre afiliación",
+  affiliation_documents: "Documentos de afiliación",
+  affiliation_document_file_create: "Escaneo firmado de afiliación",
   payment_create: "Registro de pago",
   payroll_collection_create: "Relación de cobro de nómina",
   payroll_item_create: "Concepto de nómina",
@@ -1145,9 +1169,29 @@ export const approvalFieldNames: Record<string, string> = {
   movement_type: "Movimiento",
   amount: "Valor",
   term_months: "Plazo en meses",
-  purpose: "Destino",
+  purpose: "Destino (registro anterior)",
+  disbursement_bank: "Banco de destino",
+  disbursement_account_type: "Tipo de cuenta",
+  disbursement_account_number: "Cuenta de destino",
+  disbursement_owner: "Titular de la cuenta",
+  disbursement_holder_name: "Nombre del titular",
+  disbursement_holder_document: "Documento del titular",
+  birthDate: "Fecha de nacimiento",
+  birth_date: "Fecha de nacimiento",
+  affiliationDate: "Fecha de ingreso al fondo",
+  address: "Dirección",
+  jobTitle: "Cargo",
+  job_title: "Cargo",
+  city: "Ciudad",
+  legal_rep_name: "Representante legal",
+  legal_rep_document: "Cédula del representante",
+  profile: "Formato de afiliación",
   credit_channel: "Modalidad",
   required_cosigners: "Codeudores requeridos",
+  payment_frequency: "Frecuencia del descuento",
+  guarantee_fee: "Garantía FRG",
+  bureau_fee: "Datacrédito",
+  cosigners: "Codeudores",
   period_label: "Período",
   expected_amount: "Valor esperado",
   note_number: "Número de pagaré",
@@ -1158,15 +1202,20 @@ export const approvalFieldNames: Record<string, string> = {
   status: "Estado solicitado",
   category: "Tipo de registro",
   label: "Nombre",
+  documents_labels: "Documentos recibidos",
+  affiliation_id: "Solicitud de afiliación",
 };
 
 export function approvalValue(key: string, value: unknown): string {
   if (value == null || value === "") return "—";
+  if (key === "profile") return profileText(parseProfile(value)) || "Sin datos adicionales";
   if (
-    ["amount", "expected_amount", "collected_amount"].includes(key) &&
+    ["amount", "expected_amount", "collected_amount", "guarantee_fee", "bureau_fee"].includes(key) &&
     Number.isFinite(Number(value))
   )
     return money(Number(value));
+  if (key === "cosigners")
+    return parseCosigners(value).map(cosignerText).filter(Boolean).join(" | ") || "—";
   if (key === "byte_size" && Number.isFinite(Number(value)))
     return `${(Number(value) / 1024).toFixed(0)} KB`;
   if (typeof value === "number" && /(^id$|_id$)/.test(key)) return `#${value}`;
@@ -1284,7 +1333,7 @@ export function ApprovalRequestsPanel({
   const filteredRows =
     filter === "todos" ? rows : rows.filter((row) => row.status === filter);
   const payloadEntries = Object.entries(decision?.request.payload || {}).filter(
-    ([key]) => !["password", "password_hash"].includes(key),
+    ([key]) => !["password", "password_hash", "documents_received"].includes(key),
   );
 
   return (
@@ -1358,7 +1407,7 @@ export function ApprovalRequestsPanel({
                       {Object.entries(row.payload)
                         .filter(
                           ([key]) =>
-                            !["password", "password_hash"].includes(key),
+                            !["password", "password_hash", "documents_received"].includes(key),
                         )
                         .map(([key, value]) => (
                           <div key={key}>
@@ -1383,6 +1432,20 @@ export function ApprovalRequestsPanel({
                         )}
                       >
                         Descargar archivo privado para revisar
+                      </a>
+                    )}
+                  {isSuperadmin &&
+                    row.status === "pendiente" &&
+                    row.operation === "affiliation_document_file_create" &&
+                    Number(row.payload?.document_id) > 0 && (
+                      <a
+                        className="text-button mt-3 inline-flex"
+                        href={privateDocumentHref(
+                          "/api/?action=affiliation-document-file&id=" +
+                            row.payload?.document_id,
+                        )}
+                      >
+                        Descargar escaneo privado para revisar
                       </a>
                     )}
                   {isSuperadmin &&

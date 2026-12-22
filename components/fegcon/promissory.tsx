@@ -8,6 +8,12 @@ import { privateDocumentHref } from "@/lib/private-document";
 import { AssociateSelect } from "./associate-select";
 
 import { apiFetch } from "@/lib/fegcon-api";
+import {
+  completePromissoryFile,
+  isSensitivePromissoryDocument,
+  promissoryChecklist,
+  promissoryDocumentTypes,
+} from "@/lib/promissory-documents";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -38,6 +44,13 @@ import {
   View,
 } from "@/components/fegcon/shared";
 
+const otherDocument = "__otro";
+const documentStateLabels = {
+  recibido: "Recibido",
+  en_revision: "En revisión",
+  falta: "Falta",
+};
+
 export function PromissoryNotesScreen({
   csrf,
   role,
@@ -57,6 +70,8 @@ export function PromissoryNotesScreen({
   const [associateId, setAssociateId] = useState("");
   const [selectedNote, setSelectedNote] = useState<ApiJson | null>(null);
   const [documents, setDocuments] = useState<ApiJson[]>([]);
+  const [documentsReady, setDocumentsReady] = useState(false);
+  const [documentType, setDocumentType] = useState("");
   const [notice, setNotice] = useState("");
   const [documentNotice, setDocumentNotice] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -111,6 +126,8 @@ export function PromissoryNotesScreen({
   const openDocuments = async (note: ApiJson) => {
     setSelectedNote(note);
     setDocuments([]);
+    setDocumentsReady(false);
+    setDocumentType("");
     setDocumentNotice("");
     try {
       const response = await apiFetch(
@@ -121,6 +138,7 @@ export function PromissoryNotesScreen({
       if (!response.ok)
         throw new Error(data.error || "No fue posible cargar los documentos.");
       setDocuments(data.documents || []);
+      setDocumentsReady(true);
     } catch (error) {
       setDocumentNotice(
         error instanceof Error
@@ -173,6 +191,7 @@ export function PromissoryNotesScreen({
     const formElement = event.currentTarget;
     const body = new FormData(formElement);
     body.set("note_id", String(selectedNote.id));
+    if (documentType !== otherDocument) body.set("label", documentType);
     setBusy(true);
     try {
       const response = await apiFetch("/api/?action=promissory-documents", {
@@ -242,6 +261,8 @@ export function PromissoryNotesScreen({
 
   const visibleRecords = notes.filter(row =>
     (!recordStatus || row.status === recordStatus) && matchesRecord(recordSearch, [row.note_number, row.first_name, row.last_name, row.credit_application_id, row.status]));
+  const checklist = promissoryChecklist(documents);
+  const receivedCount = checklist.filter((item) => item.state === "recibido").length;
   const recordStatuses = Array.from(new Set(notes.map(row => String(row.status || "")))).filter(Boolean);
   return (
     <div className="page">
@@ -429,9 +450,31 @@ export function PromissoryNotesScreen({
           {canManage && (
             <form className="grid gap-3" onSubmit={uploadDocument}>
               <label>
-                Nombre del documento
-                <Input name="label" maxLength={120} required />
+                Documento
+                <select
+                  required
+                  className="w-full rounded-md border p-2"
+                  value={documentType}
+                  onChange={(event) => setDocumentType(event.target.value)}
+                >
+                  <option value="">Selecciona el documento</option>
+                  <option value={completePromissoryFile}>
+                    {completePromissoryFile}
+                  </option>
+                  {promissoryDocumentTypes.map((type) => (
+                    <option key={type.label} value={type.label}>
+                      {type.label}
+                    </option>
+                  ))}
+                  <option value={otherDocument}>Otro documento</option>
+                </select>
               </label>
+              {documentType === otherDocument && (
+                <label>
+                  Nombre del documento
+                  <Input name="label" maxLength={120} required />
+                </label>
+              )}
               <label>
                 Archivo PDF, JPG o PNG · máximo 15 MB
                 <Input
@@ -451,6 +494,31 @@ export function PromissoryNotesScreen({
             </form>
           )}
           {documentNotice && <p role="status">{documentNotice}</p>}
+          {documentsReady && (
+            <section aria-label="Documentos obligatorios del pagaré">
+              <b>
+                Documentos obligatorios · {receivedCount} de {checklist.length}{" "}
+                recibidos
+              </b>
+              {role === "operador" && (
+                <small className="block">
+                  Los archivos que esperan aprobación se muestran como faltantes
+                  hasta que el Superadmin los acepte.
+                </small>
+              )}
+              <ul className="promissory-checklist">
+                {checklist.map((item) => (
+                  <li key={item.label} data-state={item.state}>
+                    <span>
+                      <b>{item.label}</b>
+                      <small>{item.description}</small>
+                    </span>
+                    <em>{documentStateLabels[item.state]}</em>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <div className="approval-list">
             {documents.length ? (
               documents.map((document) => (
@@ -466,8 +534,13 @@ export function PromissoryNotesScreen({
                     </div>
                   </div>
                   <div className="approval-actions">
+                    {role !== "superadmin" &&
+                      isSensitivePromissoryDocument(document.label) && (
+                        <small>Datos de salud: descarga solo el Superadmin</small>
+                      )}
                     {(role === "superadmin" ||
-                      document.status === "custodiado") && (
+                      (document.status === "custodiado" &&
+                        !isSensitivePromissoryDocument(document.label))) && (
                       <a
                         className="text-button"
                         href={privateDocumentHref(

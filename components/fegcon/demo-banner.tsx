@@ -67,7 +67,12 @@ export function DemoBanner() {
       if (
         url.hash === "#demo-document" ||
         (url.pathname.startsWith("/api") &&
-          ["credit-document-file", "promissory-document-file"].includes(
+          [
+            "credit-document-file",
+            "promissory-document-file",
+            "affiliation-document-file",
+            "affiliation-requirement-template",
+          ].includes(
             url.searchParams.get("action") ?? "",
           ))
       ) {

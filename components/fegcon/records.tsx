@@ -5,6 +5,17 @@ import { RecordFormPanel } from "./record-workflow";
 import { AssociateActivity } from "./associate-activity";
 
 import { AssociateSelect } from "./associate-select";
+import {
+  AssociateCoreFields,
+  AssociateProfileFields,
+} from "./associate-profile-fields";
+import {
+  missingDataMessage,
+  missingRequiredData,
+  profileProblems,
+  readProfileForm,
+  revealMissing,
+} from "@/lib/associate-profile";
 
 import { apiFetch } from "@/lib/fegcon-api";
 
@@ -40,6 +51,11 @@ import {
   type FormEvent,
 } from "react";
 import { FieldHelp } from "./field-help";
+import {
+  AffiliationDocumentsPanel,
+  RequirementChecklist,
+  useAffiliationRequirements,
+} from "./affiliation-requirements";
 
 import { FirstActionPanel, Heading } from "@/components/fegcon/associates";
 import {
@@ -107,7 +123,12 @@ export const liveScreens = {
   },
 } as const;
 export type LiveScreenView = keyof typeof liveScreens;
-export type LiveRow = { id: number | string; cells: string[]; status: string };
+export type LiveRow = {
+  id: number | string;
+  cells: string[];
+  status: string;
+  raw?: ApiJson;
+};
 
 export function ListScreen({
   view,
@@ -147,10 +168,21 @@ export function ListScreen({
     [loading, setLoading] = useState(true),
     [saving, setSaving] = useState(false),
     [decisionBusy, setDecisionBusy] = useState<number | null>(null),
-    [formOpen, setFormOpen] = useState(false);
+    [formOpen, setFormOpen] = useState(false),
+    [affiliationCompany, setAffiliationCompany] = useState(""),
+    [affiliationDocs, setAffiliationDocs] = useState<number[]>([]),
+    [docsRow, setDocsRow] = useState<LiveRow | null>(null),
+    [docsFilter, setDocsFilter] = useState<"" | "faltan" | "completos">("");
+  const requirementState = useAffiliationRequirements(
+    false,
+    view === "afiliaciones",
+  );
   const filteredRows = rows.filter(
     (row) =>
       (!statusFilter || row.status === statusFilter) &&
+      (!docsFilter ||
+        (docsFilter === "faltan") ===
+          Boolean((row.raw?.documents_missing || []).length)) &&
       `${row.cells.join(" ")} ${row.status}`
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
@@ -188,9 +220,20 @@ export function ListScreen({
               row.status === "aprobada" && row.reviewed_at
                 ? new Date(row.reviewed_at).toLocaleDateString("es-CO")
                 : "—",
-              row.documents_status === "completos" ? "Completos" : "Pendientes",
-            ],
+              row.status === "en_revision"
+                ? (row.documents_missing || []).length
+                  ? `Faltan ${(row.documents_missing || []).length}: ${(row.documents_missing || []).join(", ")}`
+                  : "Completos"
+                : row.documents_status === "completos"
+                  ? "Completos"
+                  : "Pendientes",
+            ].map((cell, index) =>
+              index === 4 && Number(row.document_files) > 0
+                ? `${cell} · ${row.document_files} escaneo${Number(row.document_files) === 1 ? "" : "s"}`
+                : cell,
+            ),
             status: row.status,
+            raw: row,
           };
         if (view === "cartera") {
           const days = Number(row.days_overdue || 0);
@@ -315,7 +358,25 @@ export function ListScreen({
     const form = new FormData(formElement);
     const action = screen.endpoint.split("&")[0];
     let payload: Record<string, unknown>;
-    if (view === "afiliaciones")
+    if (view === "afiliaciones") {
+      const profile = readProfileForm(form);
+      const missing = missingRequiredData(
+        {
+          birthDate: form.get("birth_date"),
+          address: form.get("address"),
+          email: form.get("email"),
+          phone: form.get("phone"),
+          jobTitle: form.get("job_title"),
+        },
+        profile,
+      );
+      const problems = profileProblems(profile);
+      if (missing.length || problems.length) {
+        if (missing.length) revealMissing(formElement, missing);
+        setNoticeTone("error");
+        setNotice(missing.length ? missingDataMessage(missing) : problems[0]);
+        return;
+      }
       payload = {
         document_number: form.get("document"),
         first_name: form.get("first"),
@@ -323,8 +384,13 @@ export function ListScreen({
         email: form.get("email"),
         phone: form.get("phone"),
         company: form.get("company"),
-        documents_status: "pendientes",
+        birth_date: form.get("birth_date"),
+        address: form.get("address"),
+        job_title: form.get("job_title"),
+        profile,
+        documents_received: affiliationDocs,
       };
+    }
     else if (view === "cartera")
       payload = {
         associate_id: Number(form.get("associate")),
@@ -381,6 +447,8 @@ export function ListScreen({
       setNoticeTone("success");
       setNotice(data.message || "Registro guardado.");
       formElement.reset();
+      setAffiliationCompany("");
+      setAffiliationDocs([]);
       setSelectedPaymentAssociate("");
       setSelectedInstallment("");
       setFormOpen(false);
@@ -433,6 +501,12 @@ export function ListScreen({
       setDecisionBusy(null);
     }
   };
+  const openDocuments = (row: LiveRow) => {
+    setDocsRow(row);
+    setNotice("");
+  };
+  const showRowActions =
+    view === "afiliaciones" && (role === "superadmin" || canManage);
   return (
     <div className="page">
       <Heading eyebrow={screen.eyebrow} title={screen.title} text={screen.text}>
@@ -512,16 +586,50 @@ export function ListScreen({
                   </label>
                   <label>
                     Empresa
-                    <Input name="company" />
+                    <Input
+                      name="company"
+                      onChange={(event) =>
+                        setAffiliationCompany(event.target.value)
+                      }
+                    />
+                    <small>
+                      Empresa con convenio donde trabaja. Déjala vacía si es
+                      independiente.
+                    </small>
                   </label>
                   <label>
-                    Correo electrónico
+                    Correo electrónico *
                     <Input name="email" type="email" />
                   </label>
                   <label>
-                    Celular
+                    Celular *
                     <Input name="phone" />
                   </label>
+                  <AssociateCoreFields showAffiliationDate={false} required />
+                  <div className="md:col-span-2">
+                    <AssociateProfileFields required />
+                  </div>
+                  <div className="md:col-span-2">
+                    {requirementState.error ? (
+                      <div className="auth-error" role="alert">
+                        {requirementState.error}
+                      </div>
+                    ) : requirementState.loading ? (
+                      <small>Consultando documentos requeridos…</small>
+                    ) : (
+                      <RequirementChecklist
+                        requirements={requirementState.requirements}
+                        company={affiliationCompany}
+                        selected={affiliationDocs}
+                        onChange={setAffiliationDocs}
+                      />
+                    )}
+                    <small>
+                      Marca solo los documentos firmados que ya recibiste. Los
+                      faltantes se pueden registrar después; la afiliación no
+                      se aprueba hasta tener los obligatorios.
+                    </small>
+                  </div>
                 </>
               )}
               {(view === "pagos" || view === "cartera") && (
@@ -691,6 +799,25 @@ export function ListScreen({
             </form>
           </RecordFormPanel>
         )}
+      {docsRow?.raw && (
+        <AffiliationDocumentsPanel
+          key={docsRow.id}
+          request={docsRow.raw}
+          title={docsRow.cells[0]}
+          requirements={requirementState.requirements}
+          csrf={csrf}
+          role={role}
+          canManage={canManage}
+          onClose={() => setDocsRow(null)}
+          onChanged={(message, tone) => {
+            if (message) {
+              setNoticeTone(tone);
+              setNotice(message);
+            }
+            void load();
+          }}
+        />
+      )}
       {error && (
         <div className="auth-error" role="alert">
           {error}
@@ -757,12 +884,29 @@ export function ListScreen({
               ))}
             </select>
           </label>
-          {(search || statusFilter) && (
+          {view === "afiliaciones" && (
+            <label>
+              Documentos
+              <select
+                value={docsFilter}
+                disabled={loading || Boolean(error)}
+                onChange={(event) =>
+                  setDocsFilter(event.target.value as typeof docsFilter)
+                }
+              >
+                <option value="">Todas las solicitudes</option>
+                <option value="faltan">Con documentos pendientes</option>
+                <option value="completos">Listas para aprobar o cerradas</option>
+              </select>
+            </label>
+          )}
+          {(search || statusFilter || docsFilter) && (
             <Button
               variant="ghost"
               onClick={() => {
                 setSearch("");
                 setStatusFilter("");
+                setDocsFilter("");
               }}
             >
               Limpiar filtros
@@ -788,6 +932,7 @@ export function ListScreen({
               onClick={() => {
                 setSearch("");
                 setStatusFilter("");
+                setDocsFilter("");
               }}
             >
               Mostrar todos los registros
@@ -800,9 +945,7 @@ export function ListScreen({
                 {screen.heads.map((head) => (
                   <TableHead key={head}>{head}</TableHead>
                 ))}
-                {view === "afiliaciones" && role === "superadmin" && (
-                  <TableHead>Acciones</TableHead>
-                )}
+                {showRowActions && <TableHead>Acciones</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -819,12 +962,31 @@ export function ListScreen({
                   <TableCell>
                     <StatusFor value={row.status.replaceAll("_", " ")} />
                   </TableCell>
-                  {view === "afiliaciones" && role === "superadmin" && (
+                  {showRowActions && (
                     <TableCell>
                       {row.status === "en_revision" ? (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
+                          {canManage && (
+                            <Button
+                              variant="outline"
+                              disabled={decisionBusy !== null}
+                              onClick={() => openDocuments(row)}
+                            >
+                              Documentos
+                            </Button>
+                          )}
+                          {role === "superadmin" && (
+                          <>
                           <Button
-                            disabled={decisionBusy !== null}
+                            disabled={
+                              decisionBusy !== null ||
+                              Boolean((row.raw?.documents_missing || []).length)
+                            }
+                            title={
+                              (row.raw?.documents_missing || []).length
+                                ? "Faltan documentos obligatorios"
+                                : undefined
+                            }
                             onClick={() =>
                               void decide(Number(row.id), "aprobada")
                             }
@@ -842,9 +1004,16 @@ export function ListScreen({
                           >
                             Rechazar
                           </Button>
+                          </>
+                          )}
                         </div>
                       ) : (
-                        "—"
+                        <Button
+                          variant="outline"
+                          onClick={() => openDocuments(row)}
+                        >
+                          Ver documentos
+                        </Button>
                       )}
                     </TableCell>
                   )}

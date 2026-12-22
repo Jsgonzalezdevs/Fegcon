@@ -10,7 +10,11 @@ Estas reglas quedan definidas por FEGCON en el sistema; el Operador solo las con
 - El cupo equivale a 3, 4 o 5 veces el 70% de los aportes, según decisión de la Superadmin para cada solicitud.
 - La mora se calcula como capital de la cuota × (tasa de usura vigente del período ÷ 100) ÷ 360 × días en mora. La Superadmin registra el porcentaje aplicable a cada mes.
 - Los cobros individuales se realizan quincenal o mensualmente por WhatsApp. A las empresas se les remiten cobros por libranza los días 10 y 20, con aportes, cuotas de crédito y convenios cuando aplique.
-- FEGCON conserva alrededor de siete documentos por crédito en una carpeta digital por asociado. Los nombres exactos de esos documentos aún no están definidos aquí.
+- FEGCON conserva diez formatos firmados por cada pagaré, todos obligatorios. La lista está en `lib/promissory-documents.ts`.
+- Se conserva el original físico firmado y se sube el escaneo. Solo la Superadmin descarga el seguro de vida y el expediente completo, porque traen datos de salud.
+- La garantía FRG y Datacrédito se registran por crédito y se restan del desembolso; no cambian la deuda ni las cuotas. FEGCON no ha definido una tarifa, así que el valor se ingresa a mano.
+- El plan de cuotas es mensual, como dice el pagaré. Si el descuento es quincenal, la cuota se reparte en dos descuentos iguales.
+- De cada codeudor (máximo dos) se registran nombre, cédula, teléfono y dirección; empresa y correo son opcionales.
 
 ## Usuarios y autorización
 
@@ -44,8 +48,8 @@ Antes de operar, la Superadmin debe configurar:
 - La instalación parte sin asociados, saldos, solicitudes, pagos, pagarés ni relaciones de cobro de ejemplo. El primer inicio muestra ceros y estados vacíos hasta ingresar datos reales.
 - Al aprobar un crédito, la Superadmin u Operador inicia el desembolso indicando las fechas reales. La aprobación de la Superadmin deja el crédito desembolsado y genera el plan mensual con tasa fija del 2% sobre saldo pendiente; la última cuota ajusta los centavos de redondeo.
 - Las cuotas programadas aparecen en Cartera. En Pagos se puede vincular un recaudo a una cuota, y el sistema actualiza su saldo pagado; los pagos generales quedan en el historial sin alterar cuotas.
-- Los documentos del pagaré se guardan fuera de la carpeta pública y su descarga requiere una sesión autorizada. FEGCON aún debe definir los nombres oficiales de los aproximadamente siete documentos.
-- Nómina permite preparar la relación por empresa para el día 10 o 20, agregar los conceptos reales por asociado, descargar un CSV y registrar el recaudo por línea. El valor por aporte, convenio y período se ingresa explícitamente porque FEGCON no definió una tarifa fija ni cómo dividir una cuota mensual entre quincenas.
+- Los documentos del pagaré se guardan fuera de la carpeta pública y su descarga requiere una sesión autorizada. Cada pagaré muestra cuáles de los diez formatos faltan; la lista informa y no bloquea ninguna operación.
+- Nómina permite preparar la relación por empresa para el día 10 o 20, agregar los conceptos reales por asociado, descargar un CSV y registrar el recaudo por línea. El valor por aporte, convenio y período se ingresa explícitamente porque FEGCON no definió una tarifa fija; para una cuota quincenal, el detalle del crédito muestra la mitad de la cuota mensual.
 - El sistema no envía WhatsApp automáticamente. El envío al asociado y a la empresa se realiza por los canales actuales; el CSV sirve para preparar la relación de libranza.
 - La tasa de usura debe cargarse por período antes de estimar intereses de mora. Sin tasa registrada, el sistema no presenta una mora calculada.
 - Actualizar los archivos del sitio conserva los registros de la base instalada. Para empezar con una base vacía se debe instalar sobre una base MySQL nueva; el instalador no elimina datos existentes.

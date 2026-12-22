@@ -42,12 +42,25 @@ import {
 } from "react";
 
 import { Associates, Record } from "@/components/fegcon/associates";
+import {
+  AssociateCoreFields,
+  AssociateProfileFields,
+} from "@/components/fegcon/associate-profile-fields";
+import {
+  missingDataMessage,
+  missingRequiredData,
+  profileProblems,
+  readProfileForm,
+  revealMissing,
+  type BirthdayFilter,
+} from "@/lib/associate-profile";
 import { Dashboard, Login } from "@/components/fegcon/dashboard";
 import { ModuleBoundary } from "@/components/fegcon/module-boundary";
 import { ModuleGuide } from "@/components/fegcon/module-guide";
 import {
   ApiJson,
   Associate,
+  associateFromApi,
   Avatar,
   hasAccess,
   IconButton,
@@ -90,6 +103,11 @@ const CreditScreen = lazy(() =>
 const PayrollCollectionsScreen = lazy(() =>
   import("@/components/fegcon/payroll").then((module) => ({
     default: module.PayrollCollectionsScreen,
+  })),
+);
+const WhatsAppCollectionsScreen = lazy(() =>
+  import("@/components/fegcon/whatsapp-collections").then((module) => ({
+    default: module.WhatsAppCollectionsScreen,
   })),
 );
 const PromissoryNotesScreen = lazy(() =>
@@ -138,6 +156,8 @@ export default function Home() {
   );
   const [savingAssociateChange, setSavingAssociateChange] = useState(false);
   const [query, setQuery] = useState("");
+  const [birthdayFilter, setBirthdayFilter] = useState<BirthdayFilter>("");
+  const [createError, setCreateError] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query.trim()), 300);
@@ -316,7 +336,7 @@ export default function Home() {
     let cancelled = false;
     setAssociatesLoading(true);
     apiFetch(
-      `/api/?action=associates&q=${encodeURIComponent(debouncedQuery)}`,
+      `/api/?action=associates&q=${encodeURIComponent(debouncedQuery)}${birthdayFilter ? `&birthday=${birthdayFilter}` : ""}`,
       { credentials: "same-origin" },
     )
       .then(async (response) => {
@@ -330,37 +350,7 @@ export default function Home() {
       })
       .then((data) => {
         if (!cancelled && Array.isArray(data.associates)) {
-          setAssociates(
-            data.associates.map(
-              (a: {
-                id: number;
-                first_name: string;
-                last_name: string;
-                document_number: string;
-                company: string | null;
-                email: string | null;
-                phone: string | null;
-                status: string;
-                created_at: string;
-              }) => ({
-                id: a.id,
-                name: `${a.first_name} ${a.last_name}`,
-                firstName: a.first_name,
-                lastName: a.last_name,
-                document: a.document_number,
-                company: a.company || "Sin empresa asignada",
-                email: a.email || "",
-                phone: a.phone || "",
-                status:
-                  a.status === "activo"
-                    ? "Activo"
-                    : a.status === "retirado"
-                      ? "Retirado"
-                      : "Pendiente",
-                updated: new Date(a.created_at).toLocaleDateString("es-CO"),
-              }),
-            ),
-          );
+          setAssociates(data.associates.map(associateFromApi));
           setAssociatesError("");
         }
       })
@@ -378,14 +368,33 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [session, view, associatesReload, debouncedQuery]);
+  }, [session, view, associatesReload, debouncedQuery, birthdayFilter]);
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
+    const formElement = e.currentTarget;
+    const form = new FormData(formElement);
     const first = String(form.get("first") || "").trim(),
       last = String(form.get("last") || "").trim(),
       doc = String(form.get("doc") || "").trim();
     if (!first || !last || !doc || creatingAssociate) return;
+    const profile = readProfileForm(form);
+    const missing = missingRequiredData(
+      {
+        birthDate: form.get("birth_date"),
+        address: form.get("address"),
+        email: form.get("email"),
+        phone: form.get("phone"),
+        jobTitle: form.get("job_title"),
+      },
+      profile,
+    );
+    const problems = profileProblems(profile);
+    if (missing.length || problems.length) {
+      if (missing.length) revealMissing(formElement, missing);
+      setCreateError(missing.length ? missingDataMessage(missing) : problems[0]);
+      return;
+    }
+    setCreateError("");
     const payload = {
       firstName: first,
       lastName: last,
@@ -393,6 +402,11 @@ export default function Home() {
       company: String(form.get("company") || ""),
       email: String(form.get("email") || ""),
       phone: String(form.get("phone") || ""),
+      birthDate: String(form.get("birth_date") || ""),
+      affiliationDate: String(form.get("affiliation_date") || ""),
+      address: String(form.get("address") || "").trim(),
+      jobTitle: String(form.get("job_title") || "").trim(),
+      profile,
     };
     setCreatingAssociate(true);
     try {
@@ -404,7 +418,7 @@ export default function Home() {
       });
       const data = await readJson(response);
       if (!response.ok) {
-        notify(data.error || "No fue posible guardar el asociado.", "error");
+        setCreateError(data.error || "No fue posible guardar el asociado.");
         return;
       }
       setNewOpen(false);
@@ -413,20 +427,8 @@ export default function Home() {
         go("mis_solicitudes");
         return;
       }
-      const a = data.associate;
       setAssociates((items) => [
-        {
-          id: a.id,
-          name: `${a.firstName} ${a.lastName}`,
-          firstName: a.firstName,
-          lastName: a.lastName,
-          document: a.documentNumber,
-          company: a.company || "Sin empresa asignada",
-          email: a.email || "",
-          phone: a.phone || "",
-          status: "Activo",
-          updated: new Date().toLocaleDateString("es-CO"),
-        },
+        associateFromApi({ ...payload, ...data.associate, profile }),
         ...items,
       ]);
       setQuery("");
@@ -442,6 +444,12 @@ export default function Home() {
     event.preventDefault();
     if (!editingAssociate || savingAssociateChange) return;
     const form = new FormData(event.currentTarget);
+    const profile = readProfileForm(form);
+    const problems = profileProblems(profile);
+    if (problems.length) {
+      notify(problems[0], "error");
+      return;
+    }
     const payload = {
       id: editingAssociate.id,
       documentType: "CC",
@@ -451,6 +459,11 @@ export default function Home() {
       company: String(form.get("company") || "").trim(),
       email: String(form.get("email") || "").trim(),
       phone: String(form.get("phone") || "").trim(),
+      birthDate: String(form.get("birth_date") || ""),
+      affiliationDate: String(form.get("affiliation_date") || ""),
+      address: String(form.get("address") || "").trim(),
+      jobTitle: String(form.get("job_title") || "").trim(),
+      profile,
     };
     setSavingAssociateChange(true);
     try {
@@ -480,6 +493,11 @@ export default function Home() {
         company: payload.company || "Sin empresa asignada",
         email: payload.email,
         phone: payload.phone,
+        birthDate: payload.birthDate,
+        affiliationDate: payload.affiliationDate || editingAssociate.affiliationDate,
+        address: payload.address,
+        jobTitle: payload.jobTitle,
+        profile,
         updated: new Date().toLocaleDateString("es-CO"),
       };
       setAssociates((items) =>
@@ -771,6 +789,8 @@ export default function Home() {
                     onNew={() => setNewOpen(true)}
                     query={query}
                     onQueryChange={setQuery}
+                    birthday={birthdayFilter}
+                    onBirthdayChange={setBirthdayFilter}
                     loading={associatesLoading}
                     error={associatesError}
                     onRetry={reloadAssociates}
@@ -793,6 +813,8 @@ export default function Home() {
                     onNew={() => setNewOpen(true)}
                     query={query}
                     onQueryChange={setQuery}
+                    birthday={birthdayFilter}
+                    onBirthdayChange={setBirthdayFilter}
                     loading={associatesLoading}
                     error={associatesError}
                     onRetry={reloadAssociates}
@@ -840,6 +862,8 @@ export default function Home() {
                     role={session.role}
                     go={go}
                   />
+                ) : view === "whatsapp" ? (
+                  <WhatsAppCollectionsScreen csrf={csrf} demo={Boolean(session.demo)} />
                 ) : view === "creditos" ? (
                   <CreditScreen csrf={csrf} role={session.role} go={go} />
                 ) : view === "ahorros" ? (
@@ -858,7 +882,13 @@ export default function Home() {
             <ModuleGuide view={view} role={session.role} />
           </main>
         </div>
-        <Dialog open={newOpen} onOpenChange={setNewOpen}>
+        <Dialog
+          open={newOpen}
+          onOpenChange={(open) => {
+            setNewOpen(open);
+            if (!open) setCreateError("");
+          }}
+        >
           <DialogContent className="associate-dialog sm:max-w-2xl">
             <DialogHeader>
               <p className="dialog-eyebrow">AFILIACIONES</p>
@@ -913,14 +943,21 @@ export default function Home() {
                   )}
                 </label>
                 <label>
-                  Correo electrónico
+                  Correo electrónico *
                   <Input name="email" type="email" autoComplete="email" />
                 </label>
                 <label>
-                  Celular
+                  Celular *
                   <Input name="phone" type="tel" autoComplete="tel" />
                 </label>
+                <AssociateCoreFields required />
               </div>
+              <AssociateProfileFields required />
+              {createError && (
+                <div className="auth-error mt-3" role="alert">
+                  {createError}
+                </div>
+              )}
               <DialogFooter>
                 <Button
                   type="button"
@@ -1038,7 +1075,14 @@ export default function Home() {
                       autoComplete="tel"
                     />
                   </label>
+                  <AssociateCoreFields
+                    birthDate={editingAssociate.birthDate}
+                    address={editingAssociate.address}
+                    jobTitle={editingAssociate.jobTitle}
+                    affiliationDate={editingAssociate.affiliationDate}
+                  />
                 </div>
+                <AssociateProfileFields profile={editingAssociate.profile} />
                 <DialogFooter>
                   <Button
                     type="button"

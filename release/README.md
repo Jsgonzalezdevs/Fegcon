@@ -25,6 +25,8 @@ El paquete queda en `release/`. El script copia la interfaz, la API PHP, `.htacc
 
 Una instalación nueva no carga ejemplos. Solo se crean los productos institucionales: aportes (30% a la vista y 70% aportes) y libre inversión (2% mensual sobre saldo pendiente, plazo de 1 a 60 meses).
 
+El módulo **WhatsApp de cobros** prepara mensajes personalizados y abre enlaces `wa.me` después de verificar la autorización de contacto. La persona operadora revisa el saldo y la fecha, y pulsa **Enviar** en WhatsApp. El sistema registra que abrió el enlace, no que el mensaje se envió o entregó; esta modalidad no requiere API ni tarea cron.
+
 Los operadores no aplican cambios directamente: cada alta, cambio o decisión operativa que registren queda en espera de aprobación Superadmin. La Superadmin crea las cuentas Operador y aprueba o rechaza esas solicitudes.
 
 Las solicitudes de crédito registran la modalidad. Libranza exige dos desprendibles y certificación laboral; independiente exige declaración de renta y la Superadmin define uno o dos codeudores por caso. Los soportes se cargan en privado y el crédito no se puede aprobar hasta que los documentos requeridos queden custodiados.

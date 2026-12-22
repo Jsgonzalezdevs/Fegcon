@@ -265,6 +265,7 @@ export const permissionModuleLabels: Record<string, string> = {
   receivables: "Cartera",
   payroll: "Cobros de nómina",
   payments: "Pagos",
+  whatsapp: "WhatsApp de cobros",
   convenios: "Convenios",
   reports: "Reportes",
   rules: "Reglas financieras",
